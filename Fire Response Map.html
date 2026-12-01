@@ -1,0 +1,719 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Fire Response Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<style>
+/* Layout: one wide card. A tilted 3D map stage on top, a four-step progress strip and readouts below, caption last. */
+:root {
+  --page: #eef0ef;
+  --card: #ffffff;
+  --card-line: #d9dedb;
+  --stage: #121a16;
+  --ink: #1b1f1d;
+  --ink-soft: #5d6662;
+  --chip: #f1f3f2;
+  --red: #fd1217;
+  --blue: #0390ff;
+  --amber: #e89b0c;
+  --font-ui: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --page: #121614; --card: #1b201e; --card-line: #2c3330; --stage: #0c110e;
+    --ink: #eef2f0; --ink-soft: #9aa5a0; --chip: #262d2a; --amber: #ffc247;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --page: #121614; --card: #1b201e; --card-line: #2c3330; --stage: #0c110e;
+  --ink: #eef2f0; --ink-soft: #9aa5a0; --chip: #262d2a; --amber: #ffc247;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  padding-block: 32px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  min-height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.card {
+  width: min(100%, 980px);
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06);
+}
+
+.stage { position: relative; background: var(--stage); }
+canvas {
+  display: block; width: 100%; aspect-ratio: 16 / 10;
+  touch-action: pan-y; cursor: grab;
+}
+canvas:active { cursor: grabbing; }
+@media (max-width: 560px) { canvas { aspect-ratio: 4 / 5; } }
+
+.ctrls { position: absolute; top: 12px; right: 12px; display: flex; gap: 8px; z-index: 2; }
+.btn {
+  font: 600 13px/1 var(--font-ui);
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 9px;
+  padding: 8px 12px;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0,0,0,.06);
+}
+.btn:hover { background: var(--chip); }
+.btn:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.badge {
+  position: absolute; left: 12px; bottom: 12px; z-index: 2;
+  font: 500 11px/1 var(--font-mono); letter-spacing: .04em; text-transform: uppercase;
+  color: #cfd8d3; background: rgba(8, 16, 12, .66);
+  border: 1px solid rgba(255,255,255,.14); border-radius: 7px; padding: 7px 9px;
+  pointer-events: none;
+}
+
+.steps {
+  list-style: none; margin: 0; padding: 14px 20px 0;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
+}
+.steps li {
+  font: 600 12px/1.25 var(--font-ui); color: var(--ink-soft);
+  border-top: 3px solid var(--card-line); padding-top: 8px; transition: color .3s, border-color .3s;
+}
+.steps li.on { color: var(--ink); border-color: var(--red); }
+.steps li.done { color: var(--ink); border-color: var(--amber); }
+.steps li.fin { color: var(--ink); border-color: var(--blue); }
+@media (max-width: 560px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.read {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 14px 20px 0;
+}
+.cell { background: var(--chip); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.cell span { display: block; font: 500 11px/1.2 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--ink-soft); }
+.cell b { display: block; margin-top: 4px; font: 700 18px/1.2 var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+@media (max-width: 560px) { .cell b { font-size: 15px; } }
+
+.caption { padding: 16px 20px 20px; display: grid; gap: 8px; }
+.caption h1 { margin: 0; font: 700 17px/1.25 var(--font-ui); letter-spacing: -.01em; text-wrap: balance; }
+.caption p { margin: 0; font: 400 15px/1.45 var(--font-ui); color: var(--ink-soft); text-wrap: pretty; }
+.meta { font: 500 12px/1.3 var(--font-mono); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 0 6px; }
+</style>
+
+<article class="card">
+  <div class="stage">
+    <canvas id="cv" role="img" aria-label="Tilted 3D map: a fire pin, a fire truck driving the road, spraying water until the fire is out and the pin turns blue"></canvas>
+    <div class="ctrls">
+      <button class="btn" id="play" type="button">Pause</button>
+      <button class="btn" id="replay" type="button">Replay</button>
+    </div>
+    <div class="badge">3D map · drag to rotate</div>
+  </div>
+  <ol class="steps" id="steps">
+    <li>Fire detected</li>
+    <li>Truck on the road</li>
+    <li>Spraying water</li>
+    <li>Fire out</li>
+  </ol>
+  <div class="read">
+    <div class="cell"><span>Distance</span><b id="rDist">--</b></div>
+    <div class="cell"><span>Fire left</span><b id="rFire">100%</b></div>
+    <div class="cell"><span>Status</span><b id="rStat">FIRE</b></div>
+  </div>
+  <div class="caption">
+    <h1>Fire response on a 3D map</h1>
+    <p>A red pin drops on the fire. The truck drives the road, shows how far it is, stops 47 m away and sprays water until the fire is out. Then the pin turns blue.</p>
+    <div class="meta"><span>markers.ts</span><span>·</span><span>drop</span><span>·</span><span>ripple</span><span>·</span><span>route</span><span>·</span><span>spray</span></div>
+  </div>
+</article>
+
+<script>
+(function () {
+  "use strict";
+  var cv = document.getElementById("cv");
+  var ctx = cv.getContext("2d");
+  var W = 0, H = 0;
+  var TAU = Math.PI * 2;
+  function clamp(v, a, b) { a = a === undefined ? 0 : a; b = b === undefined ? 1 : b; return Math.min(b, Math.max(a, v)); }
+  function lerp(a, b, u) { return a + (b - a) * u; }
+  function smooth(u) { u = clamp(u); return u * u * (3 - 2 * u); }
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function hex2rgb(h) { var n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+  function shade(h, f) { var c = hex2rgb(h); return "rgb(" + (c[0] * f | 0) + "," + (c[1] * f | 0) + "," + (c[2] * f | 0) + ")"; }
+  var MONO = '"JetBrains Mono", ui-monospace, Menlo, monospace';
+  var UI = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  /* ---------------- world ---------------- */
+  var MPU = 0.5;                      /* metres per world unit */
+  var F = { x: 420, y: 205 };         /* fire location */
+  function chaikin(pts, n) {
+    for (var i = 0; i < n; i++) {
+      var o = [pts[0]];
+      for (var j = 0; j < pts.length - 1; j++) {
+        var a = pts[j], b = pts[j + 1];
+        o.push([a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]);
+      }
+      o.push(pts[pts.length - 1]); pts = o;
+    }
+    return pts;
+  }
+  var mainRoad = chaikin([[-90, 92], [110, 98], [215, 112], [290, 128], [330, 150], [352, 215], [358, 330], [360, 460]], 3);
+  var roads = [
+    { pts: mainRoad, w: 17, main: true },
+    { pts: [[140, -130], [140, 480]], w: 12 },
+    { pts: [[-130, 310], [780, 310]], w: 12 },
+    { pts: [[580, -130], [580, 480]], w: 12 }
+  ];
+  var cum = [0];
+  for (var i = 1; i < mainRoad.length; i++) cum.push(cum[i - 1] + Math.hypot(mainRoad[i][0] - mainRoad[i - 1][0], mainRoad[i][1] - mainRoad[i - 1][1]));
+  function posAt(s) {
+    s = clamp(s, 0, cum[cum.length - 1]);
+    var k = 1; while (k < cum.length - 1 && cum[k] < s) k++;
+    var a = mainRoad[k - 1], b = mainRoad[k], u = (s - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1);
+    return { x: lerp(a[0], b[0], u), y: lerp(a[1], b[1], u), h: Math.atan2(b[1] - a[1], b[0] - a[0]) };
+  }
+  var s0 = 0; while (mainRoad[s0][0] < -45) s0++;
+  s0 = cum[s0];
+  var sStop = s0; while (Math.hypot(posAt(sStop).x - F.x, posAt(sStop).y - F.y) > 94 && sStop < cum[cum.length - 1]) sStop += 1;
+
+  function distSeg(px, py, a, b) {
+    var vx = b[0] - a[0], vy = b[1] - a[1], l2 = vx * vx + vy * vy || 1;
+    var u = clamp(((px - a[0]) * vx + (py - a[1]) * vy) / l2);
+    return Math.hypot(px - (a[0] + vx * u), py - (a[1] + vy * u));
+  }
+  function nearRoad(px, py, extra) {
+    for (var r = 0; r < roads.length; r++) {
+      var p = roads[r].pts;
+      for (var i = 1; i < p.length; i++) if (distSeg(px, py, p[i - 1], p[i]) < roads[r].w / 2 + extra) return true;
+    }
+    return false;
+  }
+
+  /* buildings, ground patches */
+  var R = rng(7);
+  var palette = [
+    { roof: "#8a8f94", wall: "#b4b6b6" }, { roof: "#a39b8c", wall: "#cfc6b4" }, { roof: "#767c82", wall: "#a6adb2" },
+    { roof: "#b5b0a4", wall: "#d8d2c4" }, { roof: "#6d7a86", wall: "#9fb0bf" }, { roof: "#9a7f6e", wall: "#c9a893" },
+    { roof: "#c9c9c4", wall: "#e6e4dc" }
+  ];
+  var buildings = [];
+  for (var gx = -150; gx < 760; gx += 46) {
+    for (var gy = -130; gy < 480; gy += 40) {
+      var w = 24 + R() * 16, d = 20 + R() * 14;
+      var x0 = gx + R() * 6, y0 = gy + R() * 6;
+      var cx = x0 + w / 2, cy = y0 + d / 2;
+      if (Math.hypot(cx - F.x, cy - F.y) < 52) continue;
+      if (nearRoad(cx, cy, Math.max(w, d) / 2 + 3)) continue;
+      if (R() < 0.12) continue;
+      var pal = palette[(R() * palette.length) | 0];
+      buildings.push({ x0: x0, x1: x0 + w, y0: y0, y1: y0 + d, cx: cx, cy: cy, h: 7 + R() * 22, roof: pal.roof, wall: pal.wall });
+    }
+  }
+  var patchCols = ["#1f2a20", "#2a3326", "#3a3a33", "#2e2b26", "#232b2e", "#33402c", "#3d352c"];
+  var patches = [];
+  for (var p = 0; p < 520; p++) {
+    var big = p < 200;
+    patches.push({ x: -200 + R() * 1000, y: -180 + R() * 700, w: big ? 30 + R() * 50 : 4 + R() * 8, d: big ? 24 + R() * 40 : 4 + R() * 8, c: patchCols[(R() * patchCols.length) | 0], a: big ? 0.85 : 0.3 });
+  }
+
+  /* ---------------- timeline (seconds) ---------------- */
+  var T_DROP = 1.6, T_APPEAR = 1.6, T_MOVE0 = 2.0, T_MOVE1 = 9.0, T_LAD0 = 9.1;
+  var T_PUMP = 10.4, T_HIT = T_PUMP + 0.55, T_OUT = T_HIT + 6.2;
+  var T_BOUNCE = T_OUT + 0.1, T_SWAP = T_BOUNCE + 0.43, T_SPRAYEND = T_OUT + 0.35, T_SIREN_END = T_OUT + 2.2, T_LOOP = 27;
+
+  /* ---------------- camera ---------------- */
+  var PITCH = 0.96, cosP = Math.cos(PITCH), sinP = Math.sin(PITCH), FOC = 760;
+  var BASE_YAW = -0.22, yawUser = 0;
+  var cam = { x: 260, y: 160, yaw: BASE_YAW, zoom: 1 };
+  var cC = 1, sC = 0;
+  function P(x, y, z) {
+    var dx = x - cam.x, dy = y - cam.y;
+    var xr = dx * cC - dy * sC, yr = dx * sC + dy * cC;
+    var Y = yr * cosP - z * sinP, D = -yr * sinP - z * cosP;
+    var k = FOC / (FOC + D);
+    return [W / 2 + xr * k * cam.zoom, H * 0.56 + Y * k * cam.zoom, k, D];
+  }
+  function poly(pts, fill, stroke, lw) {
+    ctx.beginPath();
+    for (var i = 0; i < pts.length; i++) {
+      var q = P(pts[i][0], pts[i][1], pts[i][2] || 0);
+      if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]);
+    }
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+  }
+  function quad(x, y, w, d, fill) { poly([[x, y], [x + w, y], [x + w, y + d], [x, y + d]], fill); }
+
+  /* ---------------- state ---------------- */
+  var t = 0, playing = true, last = 0, snap = true;
+  var fireP = [], smokeP = [], waterP = [];
+  var accFire = 0, accSmoke = 0, accWater = 0, accSteam = 0;
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  function pctAt(tt) { return tt < T_HIT ? 100 : 100 * (1 - clamp((tt - T_HIT) / (T_OUT - T_HIT))); }
+  function fireI(tt) { return smooth((tt - 0.5) / 2.0) * pctAt(tt) / 100; }
+  function truckState(tt) {
+    var u = clamp((tt - T_MOVE0) / (T_MOVE1 - T_MOVE0));
+    var e = 0.5 - 0.5 * Math.cos(Math.PI * u);
+    var s = lerp(s0, sStop, e), pos = posAt(s);
+    var dep = smooth((tt - T_LAD0) / 1.2) * (1 - smooth((tt - (T_OUT + 2)) / 1.5));
+    return { s: s, pos: pos, dep: dep, moving: u > 0 && u < 1, pump: tt >= T_PUMP && tt < T_SPRAYEND, visible: tt >= T_APPEAR };
+  }
+  function ladderGeom(st) {
+    var h = st.pos.h, c = Math.cos(h), s = Math.sin(h);
+    var bx = st.pos.x + (-5) * c, by = st.pos.y + (-5) * s, bz = 8.4;
+    var bearing = Math.atan2(F.y - by, F.x - bx);
+    var dh = Math.atan2(Math.sin(bearing - h), Math.cos(bearing - h));
+    var ang = h + dh * st.dep, el = lerp(0.07, 0.36, st.dep), ext = lerp(20, 40, st.dep);
+    var hz = ext * Math.cos(el);
+    return { bx: bx, by: by, bz: bz, ang: ang, tx: bx + Math.cos(ang) * hz, ty: by + Math.sin(ang) * hz, tz: bz + ext * Math.sin(el) };
+  }
+
+  /* ---------------- boxes ---------------- */
+  var LX = -0.55, LY = -0.83;
+  function obox(T, lx0, lx1, ly0, ly1, z0, z1, top, side, front) {
+    var c = [[lx0, ly0], [lx1, ly0], [lx1, ly1], [lx0, ly1]].map(function (q) { return T(q[0], q[1]); });
+    var ccx = (c[0][0] + c[2][0]) / 2, ccy = (c[0][1] + c[2][1]) / 2;
+    var walls = [];
+    for (var i = 0; i < 4; i++) {
+      var a = c[i], b = c[(i + 1) % 4], mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+      var nl = Math.hypot(mx - ccx, my - ccy) || 1;
+      walls.push({ a: a, b: b, i: i, D: P(mx, my, (z0 + z1) / 2)[3], f: 0.7 + 0.3 * (((mx - ccx) * LX + (my - ccy) * LY) / nl) });
+    }
+    walls.sort(function (p, q) { return q.D - p.D; });
+    for (var k = 0; k < 4; k++) {
+      var w = walls[k], base = (w.i === 1 && front) ? front : side;
+      poly([[w.a[0], w.a[1], z0], [w.b[0], w.b[1], z0], [w.b[0], w.b[1], z1], [w.a[0], w.a[1], z1]], shade(base, (w.i === 1 && front) ? 1 : w.f));
+    }
+    poly([[c[0][0], c[0][1], z1], [c[1][0], c[1][1], z1], [c[2][0], c[2][1], z1], [c[3][0], c[3][1], z1]], top);
+  }
+  var ID = function (x, y) { return [x, y]; };
+
+  /* ---------------- pin ---------------- */
+  var RED_PATH = new Path2D("M353 908 L160 595 C120 530 102 470 102 410 A266 266 0 0 1 634 410 C634 470 616 530 576 595 L383 908 Q368 930 353 908 Z M262 418 a106 106 0 1 0 212 0 a106 106 0 1 0 -212 0 Z");
+  var BLUE_PATH = new Path2D("M368 1042 C250 890 100 650 48 492 C35 450 27 412 27 376 A341 341 0 0 1 709 376 C709 412 701 450 688 492 C636 650 486 890 368 1042 Z M200 376 a168 168 0 1 0 336 0 a168 168 0 1 0 -336 0 Z");
+  var KF = [
+    [0, -120, .94, 1.10, -16, 0], [.38, 0, .96, 1.06, 2, 1], [.44, 0, 1.14, .80, 3, 2],
+    [.62, -26, .97, 1.04, 7, 0], [.80, 0, 1.07, .92, -3, 1], [.90, -5, .99, 1.01, -1, 0], [1, 0, 1, 1, 0, 2]
+  ];
+  function pose(u) {
+    u = clamp(u);
+    var i = 0; while (i < KF.length - 2 && u > KF[i + 1][0]) i++;
+    var a = KF[i], b = KF[i + 1], v = (u - a[0]) / (b[0] - a[0]);
+    var e = a[5] === 0 ? v * v : a[5] === 1 ? 1 - (1 - v) * (1 - v) : smooth(v);
+    return { ty: lerp(a[1], b[1], e), sx: lerp(a[2], b[2], e), sy: lerp(a[3], b[3], e), rz: lerp(a[4], b[4], e) * Math.PI / 180 };
+  }
+  function pinState(tt) {
+    var u, blue = tt >= T_SWAP;
+    if (tt >= T_BOUNCE && tt < T_BOUNCE + 1.1) u = 0.38 + 0.62 * ((tt - T_BOUNCE) / 1.1);
+    else u = clamp(tt / T_DROP);
+    var ps = pose(u), spin = 0;
+    var since = tt >= T_BOUNCE + 1.1 ? tt - (T_BOUNCE + 1.1) + 0.2 : tt - 1.8;
+    if (since > 0) { var ph = (since % 5) / 5; if (ph < 0.45) { var q = ph / 0.45; spin = (q < .5 ? 2 * q * q : 1 - 2 * (1 - q) * (1 - q)) * TAU; } }
+    ps.sx *= Math.cos(spin);
+    ps.alpha = tt >= T_BOUNCE ? 1 : clamp(u / 0.08);
+    ps.blue = blue;
+    return ps;
+  }
+
+  /* ---------------- drawing ---------------- */
+  function drawGround() {
+    var g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, "#0b100d"); g.addColorStop(1, "#141b16");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    quad(-600, -500, 1800, 1500, "#1c241d");
+    for (var i = 0; i < patches.length; i++) {
+      var p = patches[i];
+      ctx.globalAlpha = p.a; quad(p.x, p.y, p.w, p.d, p.c);
+    }
+    ctx.globalAlpha = 1;
+  }
+  function strip(pts, w, fill) {
+    var L = [], Rr = [], n = pts.length;
+    for (var i = 0; i < n; i++) {
+      var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      var dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
+      var nx = -dy / l * w / 2, ny = dx / l * w / 2;
+      L.push([pts[i][0] + nx, pts[i][1] + ny]); Rr.push([pts[i][0] - nx, pts[i][1] - ny]);
+    }
+    poly(L.concat(Rr.reverse()), fill);
+  }
+  function walk(pts, dash, gap, fn) {
+    var carry = 0, on = true;
+    for (var i = 1; i < pts.length; i++) {
+      var ax = pts[i - 1][0], ay = pts[i - 1][1], bx = pts[i][0], by = pts[i][1];
+      var len = Math.hypot(bx - ax, by - ay), pos = 0;
+      while (pos < len) {
+        var rem = (on ? dash : gap) - carry, step = Math.min(rem, len - pos);
+        if (on) fn(ax + (bx - ax) * pos / len, ay + (by - ay) * pos / len, ax + (bx - ax) * (pos + step) / len, ay + (by - ay) * (pos + step) / len);
+        pos += step; carry += step;
+        if (carry >= (on ? dash : gap) - 1e-6) { carry = 0; on = !on; }
+      }
+    }
+  }
+  function drawRoads() {
+    var r, a, b;
+    for (r = 0; r < roads.length; r++) strip(roads[r].pts, roads[r].w + 3.5, "#454a4a");
+    for (r = 0; r < roads.length; r++) strip(roads[r].pts, roads[r].w, "#24282b");
+    ctx.lineCap = "butt";
+    for (r = 0; r < roads.length; r++) {
+      var rd = roads[r];
+      ctx.strokeStyle = rd.main ? "rgba(235,200,90,.8)" : "rgba(230,230,225,.55)";
+      walk(rd.pts, 7, 7, function (x1, y1, x2, y2) {
+        a = P(x1, y1, 0.1); b = P(x2, y2, 0.1);
+        ctx.lineWidth = Math.max(0.8, 0.9 * a[2] * cam.zoom);
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      });
+    }
+  }
+  function slice(sa, sb) {
+    var out = [posAt(sa)];
+    for (var i = 0; i < mainRoad.length; i++) if (cum[i] > sa && cum[i] < sb) out.push({ x: mainRoad[i][0], y: mainRoad[i][1] });
+    out.push(posAt(sb)); return out;
+  }
+  function strokePath(pts, z) {
+    ctx.beginPath();
+    for (var i = 0; i < pts.length; i++) { var q = P(pts[i].x, pts[i].y, z); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }
+    ctx.stroke();
+  }
+  function drawRoute(st) {
+    if (!st.visible) return;
+    var fade = 1 - smooth((t - T_OUT) / 1.5);
+    if (fade <= 0) return;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    var done = slice(s0, Math.max(s0 + 0.5, st.s)), ahead = slice(st.s, sStop);
+    ctx.globalAlpha = fade * 0.3; ctx.strokeStyle = "#ffc247"; ctx.lineWidth = 3; strokePath(done, 0.4);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = fade * 0.22; ctx.lineWidth = 11; ctx.strokeStyle = "#ff9a1f"; strokePath(ahead, 0.4);
+    ctx.globalAlpha = fade * 0.95; ctx.lineWidth = 3.5; ctx.strokeStyle = "#ffc247"; strokePath(ahead, 0.4);
+    ctx.globalCompositeOperation = "source-over";
+    var sp = posAt(sStop), q = P(sp.x, sp.y, 0.4);
+    ctx.globalAlpha = fade; ctx.lineWidth = 2; ctx.strokeStyle = "#ffc247";
+    ctx.beginPath(); ctx.ellipse(q[0], q[1], 9 * q[2], 5 * q[2], 0, 0, TAU); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+  function circlePts(x, y, r, z) { var a = []; for (var i = 0; i < 44; i++) a.push([x + Math.cos(i / 44 * TAU) * r, y + Math.sin(i / 44 * TAU) * r, z]); return a; }
+  function drawFireGround() {
+    var sc = smooth((t - 3) / 8) * 0.62;
+    if (sc > 0) { poly(circlePts(F.x, F.y, 27, 0.05), "rgba(8,6,5," + sc + ")"); }
+    var I = fireI(t);
+    if (I > 0.01) {
+      var q = P(F.x, F.y, 0), rad = 70 * q[2] * cam.zoom * (0.35 + I);
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      ctx.translate(q[0], q[1]); ctx.scale(1, 0.62);
+      var g = ctx.createRadialGradient(0, 0, 0, 0, 0, rad);
+      g.addColorStop(0, "rgba(255,150,40," + (0.7 * I) + ")"); g.addColorStop(0.5, "rgba(255,70,20," + (0.3 * I) + ")"); g.addColorStop(1, "rgba(255,40,10,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, rad, 0, TAU); ctx.fill(); ctx.restore();
+    }
+    /* ripples on the ground plane */
+    var bm = smooth((t - T_SWAP) / 0.5);
+    var col = [Math.round(lerp(238, 26, bm)), Math.round(lerp(59, 155, bm)), Math.round(lerp(47, 255, bm))];
+    for (var i = 0; i < 3; i++) {
+      var tt = t - 0.62 - i * 0.45; if (tt < 0) continue;
+      var u = (tt % 2.4) / 2.4, r = lerp(3, 62, 1 - Math.pow(1 - u, 1.8));
+      var al = u < 0.1 ? u / 0.1 * 0.85 : 0.85 * (1 - (u - 0.1) / 0.9);
+      poly(circlePts(F.x, F.y, r, 0.2), "rgba(" + col + "," + (al * 0.14) + ")", "rgba(" + col + "," + al + ")", 2.4);
+    }
+    /* pin contact shadow */
+    var ps = pinState(t), sh = P(F.x, F.y, 0), k = pinH() / 50, hgt = clamp(1 + ps.ty * k / 140, 0.3, 1.3);
+    ctx.save(); ctx.translate(sh[0], sh[1]); ctx.scale(1, 0.33);
+    var gg = ctx.createRadialGradient(0, 0, 0, 0, 0, 20 * k * hgt);
+    gg.addColorStop(0, "rgba(0,0,0," + (0.8 * ps.alpha) + ")"); gg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(0, 0, 20 * k * hgt, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  function pinH() { return clamp(W * 0.06, 44, 62); }
+  function drawPin() {
+    var ps = pinState(t), q = P(F.x, F.y, 0), h = pinH(), k = h / 50;
+    ctx.save();
+    ctx.globalAlpha = ps.alpha;
+    ctx.translate(q[0], q[1] + ps.ty * k); ctx.rotate(ps.rz);
+    var sc = ps.blue ? h / 1007 : h / 775;
+    ctx.scale(ps.sx * sc, ps.sy * sc);
+    if (ps.blue) { ctx.translate(-368, -1042); ctx.fillStyle = "#0390ff"; ctx.fill(BLUE_PATH, "evenodd"); }
+    else { ctx.translate(-368, -919); ctx.fillStyle = "#fd1217"; ctx.fill(RED_PATH, "evenodd"); }
+    ctx.restore();
+  }
+
+  function drawBuildings(items) {
+    var b;
+    for (b = 0; b < buildings.length; b++) {
+      var bd = buildings[b], q = P(bd.cx, bd.cy, 0);
+      if (q[0] < -160 || q[0] > W + 160 || q[1] < -240 || q[1] > H + 160) continue;
+      items.push({ D: q[3], b: bd });
+    }
+  }
+  function drawShadows() {
+    ctx.globalAlpha = 0.28;
+    for (var i = 0; i < buildings.length; i++) {
+      var b = buildings[i], dx = b.h * 0.45, dy = b.h * 0.65;
+      var q = P(b.cx, b.cy, 0); if (q[0] < -160 || q[0] > W + 160 || q[1] < -240 || q[1] > H + 160) continue;
+      poly([[b.x0, b.y0], [b.x1, b.y0], [b.x1 + dx, b.y0 + dy], [b.x1 + dx, b.y1 + dy], [b.x0 + dx, b.y1 + dy], [b.x0, b.y1]], "#000");
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawTruck(st) {
+    var x = st.pos.x, y = st.pos.y, h = st.pos.h, c = Math.cos(h), s = Math.sin(h);
+    var T = function (lx, ly) { return [x + lx * c - ly * s, y + lx * s + ly * c]; };
+    /* shadow */
+    poly([T(-14, -6).concat(0.05), T(12, -6).concat(0.05), T(12, 7).concat(0.05), T(-14, 7).concat(0.05)].map(function (p) { return [p[0] + 4, p[1] + 5, 0.05]; }), "rgba(0,0,0,.38)");
+    /* headlight spill while driving */
+    if (st.moving) {
+      var a = T(10.5, -3), b = T(40, -13), d = T(40, 13), e = T(10.5, 3);
+      ctx.globalCompositeOperation = "lighter";
+      poly([[a[0], a[1], 0.08], [b[0], b[1], 0.08], [d[0], d[1], 0.08], [e[0], e[1], 0.08]], "rgba(255,240,190,.13)");
+      ctx.globalCompositeOperation = "source-over";
+    }
+    var wheels = [[-7, -5.8], [-7, 5.8], [7, -5.8], [7, 5.8]];
+    for (var i = 0; i < wheels.length; i++) obox(T, wheels[i][0] - 2.7, wheels[i][0] + 2.7, wheels[i][1] - 1, wheels[i][1] + 1, 0, 3.8, "#1a1d1f", "#15181a");
+    obox(T, -13, 2, -4.9, 4.9, 2.2, 8, "#e53935", "#c62828");
+    obox(T, 2, 10.5, -4.9, 4.9, 2.2, 10.5, "#ef4a42", "#c62828", "#2a3a52");
+    obox(T, -13, 10.5, -5.05, 5.05, 4.7, 5.6, "#f6f2e6", "#f0ece0");
+    /* siren lights */
+    var sirenOn = t >= T_APPEAR && t < T_SIREN_END, flash = Math.floor(t * 5) % 2 === 0;
+    var rc = sirenOn && flash ? "#ff5a4d" : "#7a1f1a", bc = sirenOn && !flash ? "#4aa8ff" : "#1c3550";
+    obox(T, 5, 7.5, -3.6, -0.2, 10.5, 12, rc, rc);
+    obox(T, 5, 7.5, 0.2, 3.6, 10.5, 12, bc, bc);
+    if (sirenOn) {
+      var lp = T(6.2, flash ? -1.9 : 1.9), q = P(lp[0], lp[1], 12.5), gr = 26 * q[2] * cam.zoom / 1.2;
+      ctx.globalCompositeOperation = "lighter";
+      var g = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], gr);
+      var cc = flash ? "255,70,60" : "70,160,255";
+      g.addColorStop(0, "rgba(" + cc + ",.85)"); g.addColorStop(1, "rgba(" + cc + ",0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0], q[1], gr, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = "source-over";
+    }
+    /* turntable + ladder */
+    var lg = ladderGeom(st), nx = -Math.sin(lg.ang) * 1.5, ny = Math.cos(lg.ang) * 1.5;
+    var p0a = P(lg.bx + nx, lg.by + ny, lg.bz), p0b = P(lg.bx - nx, lg.by - ny, lg.bz);
+    var p1a = P(lg.tx + nx, lg.ty + ny, lg.tz), p1b = P(lg.tx - nx, lg.ty - ny, lg.tz);
+    ctx.lineCap = "round"; ctx.strokeStyle = "#d4d8da"; ctx.lineWidth = Math.max(1.3, 1.3 * p0a[2] * cam.zoom);
+    ctx.beginPath(); ctx.moveTo(p0a[0], p0a[1]); ctx.lineTo(p1a[0], p1a[1]); ctx.moveTo(p0b[0], p0b[1]); ctx.lineTo(p1b[0], p1b[1]); ctx.stroke();
+    ctx.strokeStyle = "#9aa1a5"; ctx.lineWidth = Math.max(0.8, 0.7 * p0a[2] * cam.zoom); ctx.beginPath();
+    var rungs = 11;
+    for (var r = 1; r < rungs; r++) {
+      var u = r / rungs, ax = lerp(lg.bx, lg.tx, u), ay = lerp(lg.by, lg.ty, u), az = lerp(lg.bz, lg.tz, u);
+      var ra = P(ax + nx, ay + ny, az), rb = P(ax - nx, ay - ny, az);
+      ctx.moveTo(ra[0], ra[1]); ctx.lineTo(rb[0], rb[1]);
+    }
+    ctx.stroke();
+    var tp = P(lg.tx, lg.ty, lg.tz); ctx.fillStyle = "#e53935"; ctx.beginPath(); ctx.arc(tp[0], tp[1], Math.max(2, 2.2 * tp[2] * cam.zoom), 0, TAU); ctx.fill();
+  }
+
+  function drawDistance(st) {
+    if (!st.visible) return;
+    var fade = 1 - smooth((t - T_OUT) / 1.2); if (fade <= 0) return;
+    var lg = ladderGeom(st), a = P(st.pos.x, st.pos.y, 1), b = P(F.x, F.y, 1);
+    ctx.save(); ctx.globalAlpha = fade * (t >= T_PUMP ? 0.35 : 0.95);
+    ctx.setLineDash([7, 6]); ctx.lineDashOffset = -t * 22; ctx.lineWidth = 2; ctx.strokeStyle = "#ffc247"; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.restore();
+    var mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, d = Math.round(Math.hypot(st.pos.x - F.x, st.pos.y - F.y) * MPU);
+    var fs = Math.round(clamp(W / 80, 10, 13)); ctx.font = "700 " + fs + "px " + MONO;
+    var txt = d + " m", tw = ctx.measureText(txt).width + 14;
+    ctx.globalAlpha = fade; rrect(mx - tw / 2, my - fs - 4, tw, fs + 8, 6);
+    ctx.fillStyle = "rgba(255,194,71,.96)"; ctx.fill();
+    ctx.fillStyle = "#1a1405"; ctx.textBaseline = "middle"; ctx.textAlign = "center"; ctx.fillText(txt, mx, my - fs / 2); ctx.globalAlpha = 1;
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  }
+  function rrect(x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function tag(x, y, l1, l2, col, c2, align) {
+    var fs = Math.round(clamp(W / 80, 10, 13));
+    ctx.font = "700 " + fs + "px " + UI; var w1 = ctx.measureText(l1).width;
+    ctx.font = "600 " + (fs - 2) + "px " + MONO; var w2 = ctx.measureText(l2).width;
+    var w = Math.max(w1, w2) + 18, h = fs * 2 + 12;
+    var bx = align === "center" ? x - w / 2 : x; bx = clamp(bx, 6, W - w - 6);
+    var by = clamp(y, 6, H - h - 6);
+    rrect(bx, by, w, h, 7); ctx.fillStyle = "rgba(7,16,36,.9)"; ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = "700 " + fs + "px " + UI; ctx.textBaseline = "top"; ctx.fillText(l1, bx + 9, by + 7);
+    ctx.fillStyle = c2; ctx.font = "600 " + (fs - 2) + "px " + MONO; ctx.fillText(l2, bx + 9, by + 8 + fs); ctx.textBaseline = "alphabetic";
+  }
+  function drawTags(st) {
+    var d = Math.round(Math.hypot(st.pos.x - F.x, st.pos.y - F.y) * MPU), pct = Math.round(pctAt(t));
+    var fq = P(F.x, F.y, 0), h = pinH();
+    var l1, l2, col, c2;
+    if (t < T_PUMP) { l1 = "FIRE SIGNAL • " + d + " m"; l2 = "SOS RECEIVED"; col = "rgba(255,90,60,.9)"; c2 = "#ff9b86"; }
+    else if (t < T_OUT) { l1 = "SPRAYING • " + d + " m • " + pct + "%"; l2 = "WATER ON TARGET"; col = "rgba(255,150,60,.9)"; c2 = "#ffc247"; }
+    else { l1 = "FIRE OUT • " + d + " m"; l2 = "AREA SAFE"; col = "rgba(26,155,255,.95)"; c2 = "#7cc4ff"; }
+    if (t > 0.9) { ctx.globalAlpha = smooth((t - 0.9) / 0.5); tag(fq[0], fq[1] + 14, l1, l2, col, c2, "center"); ctx.globalAlpha = 1; }
+    if (st.visible) {
+      var tq = P(st.pos.x, st.pos.y, 12), on = t >= T_PUMP && t < T_SPRAYEND;
+      tag(tq[0] - 30, tq[1] - 52, "FIRE TRUCK • UNIT 1", on ? "PUMP ON" : "PUMP OFF", "rgba(120,170,255,.8)", on ? "#5bff9a" : "#ff8f86", "left");
+    }
+  }
+
+  /* particles */
+  function waterPos(p, u) {
+    return [lerp(p.x0, p.x1, u), lerp(p.y0, p.y1, u), lerp(p.z0, p.z1, u) + 16 * 4 * u * (1 - u)];
+  }
+  function updateParticles(dt, st) {
+    var I = fireI(t), i, p;
+    if (I > 0.012) {
+      accFire += dt * (60 + 130 * I);
+      while (accFire >= 1 && fireP.length < 650) {
+        accFire -= 1;
+        var a = Math.random() * TAU, r = Math.sqrt(Math.random()) * (4 + 20 * Math.sqrt(I));
+        fireP.push({ x: F.x + Math.cos(a) * r, y: F.y + Math.sin(a) * r, z: Math.random() * 3, vx: (Math.random() - 0.5) * 4, vy: (Math.random() - 0.5) * 4, vz: 14 + Math.random() * 26 * (0.4 + I * 0.8), age: 0, life: 0.6 + Math.random() * 0.9 * (0.4 + I), size: (3 + Math.random() * 5) * (0.5 + I) });
+      }
+      accSmoke += dt * (12 + 16 * I);
+      while (accSmoke >= 1 && smokeP.length < 260) {
+        accSmoke -= 1; var a2 = Math.random() * TAU, r2 = Math.random() * 16 * I;
+        smokeP.push({ x: F.x + Math.cos(a2) * r2, y: F.y + Math.sin(a2) * r2, z: 8 + Math.random() * 6, vx: 6 + Math.random() * 4, vy: -2 + Math.random() * 3, vz: 9 + Math.random() * 7, age: 0, life: 2 + Math.random() * 1.5, size: 5 + Math.random() * 5, steam: false });
+      }
+    }
+    var spraying = st.pump;
+    if (spraying) {
+      var lg = ladderGeom(st);
+      accWater += dt * 280;
+      while (accWater >= 1 && waterP.length < 420) {
+        accWater -= 1; var ja = Math.random() * TAU, jr = Math.random() * (3 + 6 * I);
+        waterP.push({ x0: lg.tx, y0: lg.ty, z0: lg.tz, x1: F.x + Math.cos(ja) * jr, y1: F.y + Math.sin(ja) * jr, z1: 2 + Math.random() * 8, age: 0, T: 0.5 + Math.random() * 0.1 });
+      }
+    }
+    for (i = fireP.length - 1; i >= 0; i--) { p = fireP[i]; p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vz *= 0.985; if (p.age > p.life) fireP.splice(i, 1); }
+    for (i = smokeP.length - 1; i >= 0; i--) { p = smokeP[i]; p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.age > p.life) smokeP.splice(i, 1); }
+    for (i = waterP.length - 1; i >= 0; i--) {
+      p = waterP[i]; p.age += dt;
+      if (p.age >= p.T) {
+        if (Math.random() < 0.35 && smokeP.length < 260) smokeP.push({ x: p.x1, y: p.y1, z: p.z1, vx: (Math.random() - 0.5) * 5, vy: (Math.random() - 0.5) * 5, vz: 10 + Math.random() * 10, age: 0, life: 1 + Math.random() * 0.8, size: 4 + Math.random() * 4, steam: true });
+        waterP.splice(i, 1);
+      }
+    }
+  }
+  function drawSmoke() {
+    for (var i = 0; i < smokeP.length; i++) {
+      var p = smokeP[i], u = p.age / p.life, q = P(p.x, p.y, p.z), r = p.size * (0.7 + u * 1.6) * q[2] * cam.zoom;
+      ctx.fillStyle = p.steam ? "rgba(235,245,255," + (0.3 * (1 - u)) + ")" : "rgba(62,62,62," + (0.3 * Math.sin(Math.min(1, u * 1.4) * Math.PI * 0.9 + 0.2)) + ")";
+      ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, TAU); ctx.fill();
+    }
+  }
+  function drawFire() {
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < fireP.length; i++) {
+      var p = fireP[i], u = p.age / p.life, q = P(p.x, p.y, p.z), r = Math.max(1, p.size * (1 - 0.6 * u) * q[2] * cam.zoom);
+      var c = u < 0.3 ? "255,225,130" : u < 0.65 ? "255,120,30" : "170,36,12";
+      ctx.fillStyle = "rgba(" + c + "," + (0.5 * (1 - u)) + ")";
+      ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, TAU); ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function drawWater() {
+    if (!waterP.length) return;
+    ctx.globalCompositeOperation = "lighter";
+    for (var i = 0; i < waterP.length; i++) {
+      var p = waterP[i], u = p.age / p.T, w = waterPos(p, u), q = P(w[0], w[1], w[2]);
+      var r = Math.max(1.1, 1.8 * q[2] * cam.zoom);
+      ctx.fillStyle = "rgba(150,215,255,.85)"; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, TAU); ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+  }
+  function drawJet(st) {
+    if (!st.pump) return;
+    var lg = ladderGeom(st), pts = [];
+    for (var i = 0; i <= 14; i++) {
+      var u = i / 14, w = [lerp(lg.tx, F.x, u), lerp(lg.ty, F.y, u), lerp(lg.tz, 5, u) + 16 * 4 * u * (1 - u)];
+      pts.push(P(w[0], w[1], w[2]));
+    }
+    ctx.globalCompositeOperation = "lighter"; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.strokeStyle = "rgba(120,200,255,.2)"; ctx.lineWidth = 6;
+    ctx.beginPath(); for (var j = 0; j < pts.length; j++) { if (j) ctx.lineTo(pts[j][0], pts[j][1]); else ctx.moveTo(pts[j][0], pts[j][1]); } ctx.stroke();
+    ctx.strokeStyle = "rgba(220,242,255,.55)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.globalCompositeOperation = "source-over";
+  }
+
+  function render(st) {
+    cC = Math.cos(cam.yaw); sC = Math.sin(cam.yaw);
+    drawGround(); drawRoads(); drawShadows(); drawRoute(st); drawFireGround();
+    var items = []; drawBuildings(items);
+    if (st.visible) items.push({ D: P(st.pos.x, st.pos.y, 0)[3], truck: true });
+    items.sort(function (a, b) { return b.D - a.D; });
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.truck) drawTruck(st);
+      else { var b = it.b; obox(ID, b.x0, b.x1, b.y0, b.y1, 0, b.h, b.roof, b.wall); }
+    }
+    drawDistance(st); drawSmoke(); drawFire(); drawJet(st); drawWater(); drawPin(); drawTags(st);
+    var vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.75);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.5)");
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+  }
+
+  /* ---------------- UI ---------------- */
+  var stepEls = Array.prototype.slice.call(document.querySelectorAll("#steps li"));
+  var rDist = document.getElementById("rDist"), rFire = document.getElementById("rFire"), rStat = document.getElementById("rStat");
+  var lastUi = "";
+  function updateUi(st) {
+    var d = Math.round(Math.hypot(st.pos.x - F.x, st.pos.y - F.y) * MPU), pct = Math.round(pctAt(t));
+    var phase = t < T_APPEAR ? 0 : t < T_PUMP ? 1 : t < T_OUT ? 2 : 3;
+    var stat = phase === 0 ? "FIRE" : phase === 1 ? "EN ROUTE" : phase === 2 ? "SPRAYING" : "SAFE";
+    var key = [d, pct, phase].join("|"); if (key === lastUi) return; lastUi = key;
+    rDist.textContent = phase === 0 ? "--" : d + " m"; rFire.textContent = pct + "%"; rStat.textContent = stat;
+    stepEls.forEach(function (el, i) { el.className = i < phase ? "done" : i === phase ? (phase === 3 ? "fin" : "on") : ""; });
+  }
+
+  function camTarget(st) {
+    var dist = Math.hypot(st.pos.x - F.x, st.pos.y - F.y);
+    var span = clamp(dist * 1.55 + 150, 300, 600);
+    var zoomWide = W / span;
+    return { x: lerp(F.x, st.pos.x, 0.5) + 10, y: lerp(F.y, st.pos.y, 0.5) - 6, zoom: zoomWide, yaw: BASE_YAW + yawUser + Math.sin(t * 0.18) * 0.04 };
+  }
+  function reset() { t = 0; fireP.length = 0; smokeP.length = 0; waterP.length = 0; accFire = accSmoke = accWater = 0; snap = true; }
+
+  function resize() {
+    var r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width; H = r.height; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    snap = true;
+  }
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(cv); else window.addEventListener("resize", resize);
+  resize();
+
+  function frame(ts) {
+    var dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
+    var sdt = playing ? dt : 0;
+    if (playing) { t += dt; if (t > T_LOOP) reset(); }
+    var st = truckState(t), tg = camTarget(st);
+    if (snap) { cam.x = tg.x; cam.y = tg.y; cam.zoom = tg.zoom; cam.yaw = tg.yaw; snap = false; }
+    else { var k = 1 - Math.exp(-dt * 2.2); cam.x += (tg.x - cam.x) * k; cam.y += (tg.y - cam.y) * k; cam.zoom += (tg.zoom - cam.zoom) * k; cam.yaw += (tg.yaw - cam.yaw) * (1 - Math.exp(-dt * 8)); }
+    updateParticles(sdt, st);
+    render(st); updateUi(st);
+    requestAnimationFrame(frame);
+  }
+
+  /* controls */
+  var playBtn = document.getElementById("play");
+  playBtn.addEventListener("click", function () { playing = !playing; playBtn.textContent = playing ? "Pause" : "Play"; });
+  document.getElementById("replay").addEventListener("click", function () { reset(); playing = true; playBtn.textContent = "Pause"; });
+  var drag = null;
+  cv.addEventListener("pointerdown", function (e) { drag = { x: e.clientX, y0: yawUser }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+  cv.addEventListener("pointermove", function (e) { if (drag) yawUser = clamp(drag.y0 + (e.clientX - drag.x) * 0.006, -0.9, 0.9); });
+  function endDrag() { drag = null; }
+  cv.addEventListener("pointerup", endDrag); cv.addEventListener("pointercancel", endDrag);
+
+  window.__fireSim = { seek: function (x) { reset(); t = x; } };
+  if (reduce) { t = 19; playing = false; playBtn.textContent = "Play"; }
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body></html>
