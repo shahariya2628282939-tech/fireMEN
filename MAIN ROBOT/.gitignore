@@ -1,0 +1,10 @@
+node_modules/
+.next/
+dist/
+/public/
+web/out/
+.env
+.env.*
+!.env.example
+npm-debug.log*
+firmware/**/config.h

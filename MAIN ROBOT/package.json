@@ -1,0 +1,31 @@
+{
+  "name": "fire-robot-control-center",
+  "private": true,
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "node scripts/bootstrap.mjs && concurrently -k -n api,web -c yellow,cyan \"npm run dev -w @fire-robot/server\" \"npm run dev -w @fire-robot/web\"",
+    "start": "node scripts/bootstrap.mjs && concurrently -k -n api,web -c yellow,cyan \"PORT=4000 npm start -w @fire-robot/server\" \"npm start -w @fire-robot/web\"",
+    "bridge": "npm run bridge -w @fire-robot/server",
+    "build": "npm run build -w @fire-robot/server && npm run build -w @fire-robot/web",
+    "build:vercel": "npm run build -w @fire-robot/web && node scripts/prepare-vercel.mjs",
+    "deploy:preview": "npx vercel",
+    "deploy:prod": "npx vercel --prod",
+    "test": "npm run test -w @fire-robot/server && npm run test -w @fire-robot/web",
+    "demo": "node scripts/demo.mjs",
+    "demo:sim": "node scripts/demo.mjs --sim",
+    "demo:real": "node scripts/demo.mjs --real",
+    "demo:both": "node scripts/demo.mjs --both",
+    "robot:setup": "node scripts/robot-setup.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "secrets": "node scripts/gen-secrets.mjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=22.17.0 <23"
+  }
+}
