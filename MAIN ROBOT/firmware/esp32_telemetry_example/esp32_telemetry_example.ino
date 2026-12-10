@@ -1,6 +1,6 @@
 /*
  * Minimal ESP32-to-control-server transport check.
- * For the complete UNO/GPS/pump gateway, use ../esp32_gateway/esp32_gateway.ino.
+ * For the UNO/GPS/pump UART gateway, use ../esp32_uno_gateway/esp32_uno_gateway.ino.
  * Install "WebSockets" by Markus Sattler.
  */
 #include <WiFi.h>

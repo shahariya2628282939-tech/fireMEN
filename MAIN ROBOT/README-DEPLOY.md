@@ -108,21 +108,25 @@ upload it to **ESP32 Dev Module**. On boot the ESP32 reconnects to Wi-Fi and
 the server automatically. In the website's **Real robot** panel, select the
 same Robot ID to see its telemetry.
 
+The same direct-wiring sketch is also available at
+`firmware/esp32_gateway/esp32_gateway.ino`. To configure that copy, use
+`npm run robot:setup:gateway`; it writes a private config in that folder.
+
 Live map location requires a GPS fix; the animated 3D map also requires a
 valid, referrer-restricted `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` with Maps 3D
 access. Direct firmware supports manual movement, STOP, Autopilot obstacle
 avoidance, telemetry and flame/pump reporting. GPS waypoint and return-home
 navigation are not supported without additional heading/odometry hardware.
 
-## Optional: connect the ESP32 gateway
+## Optional: connect an UNO-based robot through its ESP32 gateway
 
 ```sh
 npm run robot:setup
 ```
 
-Use a 2.4 GHz Wi-Fi network. The helper configures the gateway firmware using
-the matching Robot ID and device token; keep its private configuration out of
-source control.
+This keeps the UNO firmware at `firmware/uno_robot` connected through the
+UART gateway in `firmware/esp32_uno_gateway`. Use a 2.4 GHz Wi-Fi network and
+keep the generated private configuration out of source control.
 
 ## Environment variable reference
 

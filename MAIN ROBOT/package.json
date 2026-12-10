@@ -20,6 +20,7 @@
     "demo:both": "node scripts/demo.mjs --both",
     "robot:setup": "node scripts/robot-setup.mjs",
     "robot:setup:direct": "node scripts/robot-setup-direct.mjs",
+    "robot:setup:gateway": "node scripts/robot-setup-direct.mjs --gateway",
     "doctor": "node scripts/doctor.mjs",
     "secrets": "node scripts/gen-secrets.mjs"
   },

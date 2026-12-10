@@ -1,34 +1,47 @@
-// Copy this file to "config.h" (same folder) and fill in your own values.
-// NEVER commit config.h — it contains your Wi-Fi password and the robot token.
 #pragma once
 
-// ---- Wi-Fi (the ESP32 only supports 2.4 GHz networks) ----
-#define WIFI_SSID     "your-wifi-name"
+// Copy to config.h and use the same credentials configured on the control server.
+#define WIFI_SSID "your-2.4GHz-wifi"
 #define WIFI_PASSWORD "your-wifi-password"
 
-// ---- Control server (Render) ----
-// Host only, no "https://" and no trailing slash.
-#define SERVER_HOST    "your-app.onrender.com"
-#define SERVER_PORT    443
-#define SERVER_USE_TLS 1      // 1 for Render (https/wss). 0 only for a local http test server
+#define SERVER_HOST "your-control-server.example.com"
+#define SERVER_PORT 443
+#define SERVER_USE_TLS 1
 
-// ---- Robot identity: must match the server's DEVICE_TOKENS_JSON ----
-#define ROBOT_ID     "robot-1"
-#define DEVICE_TOKEN "paste-the-robot-1-token-here-at-least-32-chars"
+// WhatsApp alerts are sent by the control server; never put API credentials here.
+#define ROBOT_ID "robot-1"
+#define DEVICE_TOKEN "paste-the-matching-device-token-here"
 
-// ---- UART link to the Arduino UNO (through the logic level converter) ----
-#define UNO_RX_PIN 16   // ESP32 GPIO16 <- converter <- UNO D1 (TX)
-#define UNO_TX_PIN 17   // ESP32 GPIO17 -> converter -> UNO D0 (RX)
+// Direct ESP32 wiring from the supplied pin list.
+#define PIN_MOTOR_ENA 15
+#define PIN_MOTOR_IN1 2
+#define PIN_MOTOR_IN2 4
+#define PIN_MOTOR_IN3 18
+#define PIN_MOTOR_IN4 19
+#define PIN_MOTOR_ENB 5
 
-// ---- GPS module (e.g. NEO-6M). Not in the original parts list: without it the
-// ---- robot reports "no GPS fix" and the map cannot show its position.
-#define GPS_ENABLED 1
-#define GPS_RX_PIN  25  // GPS module TX -> ESP32 GPIO25
+#define PIN_FLAME_LEFT 13
+#define PIN_FLAME_FRONT 14
+#define PIN_FLAME_RIGHT 34
+#define FLAME_ACTIVE_LOW 1
 
-// ---- Indoor testing without GPS ----
-// When 1 and there is no GPS fix, report the fixed point below instead.
-// The map will then show the robot at that point, NOT its real position.
-// This also lets the dashboard's pump button pass its "fire is nearby" check.
+#define PIN_ULTRASONIC_ECHO 26
+#define PIN_ULTRASONIC_TRIG 27
+
+#define PIN_PUMP_DRIVER 23
+#define PIN_NOZZLE_SERVO 12
+
+#define PIN_GPS_RX 16
+#define PIN_GPS_TX 17
+
+// Tune these to your sensors, chassis, and nozzle. A zero ultrasonic reading
+// is treated as an obstacle (fail-safe stop/turn rather than driving blind).
+#define OBSTACLE_DISTANCE_CM 25
+#define PUMP_MAX_ON_MS 30000UL
+#define PUMP_COOLDOWN_MS 5000UL
+
+// Keep disabled unless you explicitly want a known, fixed map location when
+// GPS has no fix. A fallback is not the robot's real position.
 #define FALLBACK_POSITION_ENABLED 0
 #define FALLBACK_LAT 22.3569
 #define FALLBACK_LNG 91.7832

@@ -85,9 +85,9 @@ lan.length
   ? ok(`This PC on the LAN: ${lan.map((entry) => `${entry.address} (${entry.name})`).join(", ")}`)
   : warn("No LAN address found: connect this PC to the same Wi-Fi as the robot");
 
-const configPath = resolve(root, "firmware", "esp32_gateway", "config.h");
+const configPath = resolve(root, "firmware", "esp32_uno_gateway", "config.h");
 if (!existsSync(configPath)) {
-  warn("firmware/esp32_gateway/config.h missing -> run `npm run robot:setup`");
+  warn("firmware/esp32_uno_gateway/config.h missing -> run `npm run robot:setup`");
 } else {
   const config = readFileSync(configPath, "utf8");
   const read = (name) => new RegExp(`#define\\s+${name}\\s+"?([^"\\r\\n]*)"?`).exec(config)?.[1]?.trim();

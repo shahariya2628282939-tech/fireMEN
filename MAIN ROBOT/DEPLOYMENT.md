@@ -150,19 +150,21 @@ The USB bridge above is deliberately **read-only** (monitoring/debugging over a
 USB cable): it reports the UNO sensor readings and ignores every `robot:command`
 event, and the server rejects commands for telemetry marked `monitor`.
 
-## Physical robot over Wi-Fi (ESP32 gateway)
+## Physical robot over Wi-Fi (direct ESP32)
 
-For the real, controllable robot use `firmware/uno_robot` (Arduino UNO) and
-`firmware/esp32_gateway` (ESP32). The ESP32 connects to the same control server
-and uses the same device contract as the simulator, so the dashboard cannot tell
-them apart. See `../PLAN_BN.md` for wiring, secrets, deployment and the
-step-by-step test sequence.
-
-For the listed wiring with the sensors, motors, pump, servo, and GPS connected
+For the listed wiring with sensors, motors, pump, servo, and GPS connected
 directly to one ESP32 (without an UNO), use
-[`firmware/esp32_direct`](./firmware/esp32_direct/README.md). Its autopilot is
-local obstacle avoidance and flame response; it does not support GPS waypoint
+[`firmware/esp32_direct`](./firmware/esp32_direct/README.md). Run
+`npm run robot:setup:direct` to create its private configuration. The same
+direct-wiring firmware is available at `firmware/esp32_gateway`; use
+`npm run robot:setup:gateway` when compiling from that folder. Its autopilot
+provides local obstacle avoidance and flame response, not GPS waypoint
 navigation.
+
+The separate UNO-based robot remains available with `firmware/uno_robot`
+(Arduino UNO) and `firmware/esp32_uno_gateway` (ESP32 UART gateway). Run
+`npm run robot:setup` to configure that gateway. It connects to the same
+control server and uses the same device contract as the simulator.
 
 The separate Python room simulator (`../demo ROBOT`) connects to the same
 Socket.IO server using `CONTROL_SERVER_URL`, `SIM_ROBOT_ID` and its matching

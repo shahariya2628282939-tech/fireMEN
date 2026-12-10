@@ -1,4 +1,4 @@
-// Writes firmware/esp32_gateway/config.h for you.
+// Writes firmware/esp32_uno_gateway/config.h for you.
 //   npm run robot:setup
 //
 // Asks for your Wi-Fi, picks the right server address (this PC on your LAN, or
@@ -9,7 +9,7 @@ import { createInterface } from "node:readline/promises";
 import { resolve } from "node:path";
 import { c, fail, lanAddresses, ok, readEnv, root, warn } from "./lib.mjs";
 
-const configPath = resolve(root, "firmware", "esp32_gateway", "config.h");
+const configPath = resolve(root, "firmware", "esp32_uno_gateway", "config.h");
 const env = readEnv();
 const rl = createInterface({ input: process.stdin, output: process.stdout });
 // Read answers through one line iterator so pasted/piped input is never lost.
@@ -145,7 +145,7 @@ writeFileSync(configPath, file, { mode: 0o600 });
 ok(`Wrote ${configPath}`);
 console.log(`
 Next:
-  1. Arduino IDE -> open firmware/esp32_gateway/esp32_gateway.ino
+  1. Arduino IDE -> open firmware/esp32_uno_gateway/esp32_uno_gateway.ino
      Board "ESP32 Dev Module", then Upload.
   2. Open Serial Monitor at 115200. You should see: Wi-Fi OK -> WebSocket open ->
      Authenticated with the control server.

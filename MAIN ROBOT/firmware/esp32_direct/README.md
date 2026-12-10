@@ -2,8 +2,8 @@
 
 This sketch is for an ESP32 wired directly to the L298N, three digital flame
 sensors, HC-SR04, TIP122 pump driver, nozzle servo, and GPS module. It speaks
-the same authenticated Socket.IO device protocol as the dashboard and existing
-ESP32 gateway.
+the same authenticated Socket.IO device protocol as the dashboard and the
+UNO-based ESP32 UART gateway.
 
 ## Upload
 
@@ -14,8 +14,9 @@ ESP32 gateway.
    the private `config.h`. The dashboard login token is a different secret.
    Never publish the device token in the website or commit `config.h`.
 3. Open `esp32_direct.ino` in Arduino IDE, choose **ESP32 Dev Module**, and
-   upload it. Keep the existing UNO gateway sketch unchanged if you still use
-   the separate UNO-based robot.
+   upload it. The same direct-wiring sketch is also available in
+   `firmware/esp32_gateway`; use `npm run robot:setup:gateway` to configure
+   that copy. The separate UNO-based robot remains in `firmware/esp32_uno_gateway`.
 4. On power-up, the ESP32 joins Wi-Fi and authenticates with the control
    server automatically; it retries after network/server interruptions.
    Select the matching Robot ID under **Real robot** in the dashboard to view

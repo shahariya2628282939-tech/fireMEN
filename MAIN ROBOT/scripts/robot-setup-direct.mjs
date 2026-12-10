@@ -5,7 +5,9 @@ import { createInterface } from "node:readline/promises";
 import { resolve } from "node:path";
 import { c, fail, lanAddresses, ok, readEnv, root, warn } from "./lib.mjs";
 
-const firmwareDir = resolve(root, "firmware", "esp32_direct");
+const targetDir = process.argv.includes("--gateway") ? "esp32_gateway" : "esp32_direct";
+const sketchName = targetDir === "esp32_gateway" ? "esp32_gateway.ino" : "esp32_direct.ino";
+const firmwareDir = resolve(root, "firmware", targetDir);
 const configPath = resolve(firmwareDir, "config.h");
 const examplePath = resolve(firmwareDir, "config.example.h");
 const env = readEnv();
@@ -180,7 +182,7 @@ console.log(`
 Next:
   1. Set the same ${robotId} device token in the control server's DEVICE_TOKENS_JSON,
      then restart/redeploy the server if you changed it.
-  2. Open firmware/esp32_direct/esp32_direct.ino in Arduino IDE, choose
+  2. Open firmware/${targetDir}/${sketchName} in Arduino IDE, choose
      "ESP32 Dev Module", install the listed libraries, and upload.
   3. Open Serial Monitor at 115200 baud. The ESP32 reconnects to Wi-Fi and the
      server automatically after power-up; the website's Real robot panel still
