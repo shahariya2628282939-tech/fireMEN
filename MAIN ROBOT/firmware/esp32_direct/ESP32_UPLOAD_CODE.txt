@@ -38,6 +38,7 @@ bool manualPumpRequested = false;
 bool pumpOn = false;
 bool turnRightNext = true;
 bool nozzleIncreasing = true;
+wl_status_t lastLoggedWifiStatus = WL_IDLE_STATUS;
 int nozzleAngle = 90;
 float obstacleCm = 0;
 unsigned long movementLeaseMs = 750;
@@ -85,6 +86,14 @@ static void setMove(Move next) {
     case MV_RIGHT:    a2 = true; b2 = true; break;
     default: break;
   }
+  // Both motor channels are reversed for this chassis' wiring.
+  const bool leftDirection = a1;
+  a1 = a2;
+  a2 = leftDirection;
+  const bool rightDirection = b1;
+  b1 = b2;
+  b2 = rightDirection;
+
   digitalWrite(PIN_MOTOR_IN1, a1);
   digitalWrite(PIN_MOTOR_IN2, a2);
   digitalWrite(PIN_MOTOR_IN3, b1);
@@ -317,10 +326,14 @@ static void handleSocketEvent(const char* payload) {
   const char* event = doc[0] | "";
   if (!strcmp(event, "robot:ready")) {
     movementLeaseMs = doc[1]["movementLeaseMs"] | 750;
+    Serial.println(F("Control server ready; device authenticated."));
   } else if (!strcmp(event, "robot:command")) {
     handleCommand(doc[1].as<JsonObjectConst>());
   } else if (!strcmp(event, "robot:mission")) {
     handleMission(doc[1].as<JsonObjectConst>());
+  } else if (!strcmp(event, "telemetry:error")) {
+    Serial.print(F("Telemetry rejected by server: "));
+    Serial.println(doc[1]["message"] | "invalid telemetry");
   }
 }
 
@@ -337,6 +350,7 @@ static void handleEnginePacket(const String& packet) {
     ws.sendTXT("3");
   } else if (packet.startsWith("40")) {
     socketConnected = true;
+    Serial.println(F("Authenticated with the control server."));
   } else if (packet.startsWith("44")) {
     socketConnected = false;
     stopOutputs();
@@ -348,19 +362,48 @@ static void handleEnginePacket(const String& packet) {
 }
 
 static void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
-  if (type == WStype_DISCONNECTED) {
-    socketConnected = false;
-    stopOutputs();
-  } else if (type == WStype_TEXT) {
-    String packet;
-    packet.reserve(length);
-    for (size_t i = 0; i < length; ++i) packet += static_cast<char>(payload[i]);
-    handleEnginePacket(packet);
+  switch (type) {
+    case WStype_CONNECTED:
+      Serial.println(F("WebSocket connected; waiting for device authentication."));
+      break;
+    case WStype_DISCONNECTED:
+      socketConnected = false;
+      stopOutputs();
+      Serial.println(F("WebSocket disconnected; outputs stopped, reconnecting."));
+      break;
+    case WStype_ERROR:
+      Serial.println(F("WebSocket transport error:"));
+      if (payload && length > 0) Serial.write(payload, length);
+      Serial.println();
+      break;
+    case WStype_TEXT: {
+      String packet;
+      packet.reserve(length);
+      for (size_t i = 0; i < length; ++i) packet += static_cast<char>(payload[i]);
+      handleEnginePacket(packet);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+static void logWifiStatus() {
+  const wl_status_t status = WiFi.status();
+  if (status == lastLoggedWifiStatus) return;
+  lastLoggedWifiStatus = status;
+  if (status == WL_CONNECTED) {
+    Serial.print(F("Wi-Fi connected. IP: "));
+    Serial.println(WiFi.localIP());
+  } else {
+    Serial.print(F("Wi-Fi status changed: "));
+    Serial.println(static_cast<int>(status));
   }
 }
 
 void setup() {
   Serial.begin(115200);
+  Serial.println(F("\nDirect ESP32 robot starting."));
   pinMode(PIN_MOTOR_ENA, OUTPUT);
   pinMode(PIN_MOTOR_IN1, OUTPUT);
   pinMode(PIN_MOTOR_IN2, OUTPUT);
@@ -386,6 +429,11 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   const char* path = "/socket.io/?EIO=4&transport=websocket";
+  Serial.print(F("Connecting to control server "));
+  Serial.print(SERVER_HOST);
+  Serial.print(':');
+  Serial.print(SERVER_PORT);
+  Serial.println(SERVER_USE_TLS ? F(" using TLS.") : F(" without TLS."));
 #if SERVER_USE_TLS
   ws.beginSSL(SERVER_HOST, SERVER_PORT, path);
 #else
@@ -399,6 +447,7 @@ void setup() {
 void loop() {
   const unsigned long now = millis();
   ws.loop();
+  logWifiStatus();
   while (GpsSerial.available()) gps.encode(static_cast<char>(GpsSerial.read()));
 
   if (WiFi.status() != WL_CONNECTED || !socketConnected) {

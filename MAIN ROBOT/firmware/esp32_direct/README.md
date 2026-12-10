@@ -8,17 +8,37 @@ UNO-based ESP32 UART gateway.
 ## Upload
 
 1. Install the Arduino libraries listed at the top of `esp32_direct.ino`.
+   For `WebSocketsClient.h`, use **WebSockets** by **Markus Sattler
+   (Links2004)**, version 2.4 or newer. Do not use **ArduinoWebSockets** by
+   Gil Maimon; it uses a different header/API and will not satisfy this
+   sketch. In Arduino IDE 2.x, open **Library Manager**, search
+   `WebSockets`, remove the wrong ArduinoWebSockets package, install
+   **WebSockets**, then restart Arduino IDE.
 2. From `MAIN ROBOT`, run `npm run robot:setup:direct`. Enter the 2.4 GHz
    Wi-Fi details, Robot ID, and the same device API key/token configured for
    that Robot ID in the control server's `DEVICE_TOKENS_JSON`. This creates
    the private `config.h`. The dashboard login token is a different secret.
    Never publish the device token in the website or commit `config.h`.
-3. Open `esp32_direct.ino` in Arduino IDE, choose **ESP32 Dev Module**, and
-   upload it. The same direct-wiring sketch is also available in
+   The public HTTPS setup prompt defaults to
+   `https://firefighter-xx3d.onrender.com`.
+   The generated file is required: compiling without it produces
+   `config.h: No such file or directory`. A Google Maps API key or dashboard
+   login token cannot authenticate the robot.
+3. Open `esp32_direct.ino` in Arduino IDE, choose **ESP32 Dev Module**, select
+   the correct USB port, and upload it. Open Serial Monitor at **115200 baud**:
+   `Wi-Fi connected` confirms network access, and
+   `Authenticated with the control server` confirms the robot credentials.
+   The same direct-wiring sketch is also available in
    `firmware/esp32_gateway`; use `npm run robot:setup:gateway` to configure
    that copy. The separate UNO-based robot remains in `firmware/esp32_uno_gateway`.
 4. On power-up, the ESP32 joins Wi-Fi and authenticates with the control
-   server automatically; it retries after network/server interruptions.
+   server automatically; it retries after network/server interruptions. If
+   Serial Monitor reports a WebSocket/authentication error, verify the server
+   URL, TLS setting, Robot ID, and matching `DEVICE_TOKENS_JSON` token. Run
+   `npm run doctor` from `MAIN ROBOT` to check the generated config and token.
+   For a server running on this computer, start it with `npm run demo:real`;
+   this enables LAN access and prints the IP address and port for the ESP32.
+   A server bound to `127.0.0.1` cannot be reached by the robot.
    Select the matching Robot ID under **Real robot** in the dashboard to view
    it. Confirm the dashboard receives live telemetry before enabling motors.
    The initial mode is Manual; Autopilot mode drives forward, turns away from

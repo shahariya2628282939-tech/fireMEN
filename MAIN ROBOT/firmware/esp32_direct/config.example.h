@@ -4,7 +4,7 @@
 #define WIFI_SSID "your-2.4GHz-wifi"
 #define WIFI_PASSWORD "your-wifi-password"
 
-#define SERVER_HOST "your-control-server.example.com"
+#define SERVER_HOST "firefighter-xx3d.onrender.com"
 #define SERVER_PORT 443
 #define SERVER_USE_TLS 1
 

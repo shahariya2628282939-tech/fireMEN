@@ -63,7 +63,7 @@ let tls;
 if (choice === "2") {
   const defaultUrl = env.NEXT_PUBLIC_CONTROL_SERVER_URL?.startsWith("https://")
     ? env.NEXT_PUBLIC_CONTROL_SERVER_URL
-    : "";
+    : "https://firefighter-xx3d.onrender.com";
   const input = await ask("Control server URL (e.g. https://your-server.example.com)", defaultUrl);
   let url;
   try {
@@ -93,6 +93,9 @@ if (choice === "2") {
   host = await ask("This computer's LAN IP (not localhost)", lan[0]?.address ?? "");
   port = Number(env.PORT || 4100);
   tls = 0;
+  if (env.HOST !== "0.0.0.0") {
+    warn("Your .env server is bound to localhost, so the ESP32 cannot reach it. Run `npm run demo:real` to enable LAN access.");
+  }
   if (!host) {
     fail("The server's LAN IP is required.");
     rl.close();

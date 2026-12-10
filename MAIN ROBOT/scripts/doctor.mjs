@@ -85,22 +85,27 @@ lan.length
   ? ok(`This PC on the LAN: ${lan.map((entry) => `${entry.address} (${entry.name})`).join(", ")}`)
   : warn("No LAN address found: connect this PC to the same Wi-Fi as the robot");
 
-const configPath = resolve(root, "firmware", "esp32_uno_gateway", "config.h");
-if (!existsSync(configPath)) {
-  warn("firmware/esp32_uno_gateway/config.h missing -> run `npm run robot:setup`");
+const directConfigPath = resolve(root, "firmware", "esp32_direct", "config.h");
+const unoConfigPath = resolve(root, "firmware", "esp32_uno_gateway", "config.h");
+const configPath = [directConfigPath, unoConfigPath].find(existsSync);
+if (!configPath) {
+  warn("ESP32 config.h missing -> run `npm run robot:setup:direct` for direct wiring");
 } else {
   const config = readFileSync(configPath, "utf8");
   const read = (name) => new RegExp(`#define\\s+${name}\\s+"?([^"\\r\\n]*)"?`).exec(config)?.[1]?.trim();
-  ok("config.h found");
+  const robotId = read("ROBOT_ID") || "robot-1";
+  ok(`ESP32 config.h found (${configPath === directConfigPath ? "direct wiring" : "UNO gateway"})`);
+  try {
+    const expected = JSON.parse(env.DEVICE_TOKENS_JSON ?? "{}")[robotId];
+    read("DEVICE_TOKEN") === expected
+      ? ok(`ESP32 token matches the server for ${robotId}`)
+      : bad(`ESP32 token does NOT match .env for ${robotId} -> rerun the matching robot setup command`);
+  } catch { /* already reported above */ }
   if (read("SERVER_USE_TLS") === "0") {
     const host = read("SERVER_HOST");
     lan.some((entry) => entry.address === host)
       ? ok(`ESP32 points at this PC (${host})`)
       : warn(`ESP32 points at ${host}, which is not this PC's address (${lan[0]?.address ?? "unknown"})`);
-    try {
-      const expected = JSON.parse(env.DEVICE_TOKENS_JSON ?? "{}")["robot-1"];
-      read("DEVICE_TOKEN") === expected ? ok("ESP32 token matches the server") : bad("ESP32 token does NOT match .env -> run `npm run robot:setup`");
-    } catch { /* already reported above */ }
   }
 }
 
@@ -114,5 +119,9 @@ try {
   warn("serialport package not available; skipped USB check");
 }
 
-console.log(problems ? c.red(`\n${problems} problem(s) to fix.\n`) : c.green("\nAll good.\n"));
+console.log(
+  problems
+    ? c.red(`\n${problems} problem(s) to fix.\n`)
+    : c.green("\nNo blocking problems detected. Review any warnings above.\n"),
+);
 process.exit(problems ? 1 : 0);
