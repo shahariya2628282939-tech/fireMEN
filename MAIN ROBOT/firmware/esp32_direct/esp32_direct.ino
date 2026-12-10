@@ -85,6 +85,14 @@ static void setMove(Move next) {
     case MV_RIGHT:    a2 = true; b2 = true; break;
     default: break;
   }
+  // Both motor channels are reversed for this chassis' wiring.
+  const bool leftDirection = a1;
+  a1 = a2;
+  a2 = leftDirection;
+  const bool rightDirection = b1;
+  b1 = b2;
+  b2 = rightDirection;
+
   digitalWrite(PIN_MOTOR_IN1, a1);
   digitalWrite(PIN_MOTOR_IN2, a2);
   digitalWrite(PIN_MOTOR_IN3, b1);
