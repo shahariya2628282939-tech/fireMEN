@@ -13,8 +13,8 @@ expose a USB serial port.
 ## Deploy the dashboard and control server to Render
 
 1. Push the repository to GitHub. In Render, choose **New → Blueprint** and
-   select the repository. Because this app is in a subdirectory, set the
-   Blueprint file path to `MAIN ROBOT/render.yaml`.
+   select the repository. Use the root-level `render.yaml` Blueprint file; it
+   sets the app's Root Directory to `MAIN ROBOT`.
 2. Review the Blueprint and create the service. It builds with `npm ci` and
    `npm run build`, then starts both the website and Socket.IO server with
    `npm start`. Render generates private `DASHBOARD_TOKEN` and `DEVICE_TOKEN`

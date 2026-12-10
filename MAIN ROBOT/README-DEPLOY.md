@@ -6,8 +6,9 @@ The recommended quick setup is a single Render Web Service that serves the
 dashboard and proxies its Socket.IO connection to the control server. This
 avoids separate frontend/backend URLs and CORS configuration.
 
-1. In Render, choose **New → Blueprint**, select this GitHub repository, and set
-   the Blueprint file path to `MAIN ROBOT/render.yaml`.
+1. In Render, choose **New → Blueprint** and select this GitHub repository.
+   Use the root-level `render.yaml` Blueprint file; it sets the app's Root
+   Directory to `MAIN ROBOT`.
 2. Create the service from the Blueprint. It builds with `npm ci` and
    `npm run build`, starts with `npm start`, and uses `/health` for health
    checks. Render generates `DASHBOARD_TOKEN` and `DEVICE_TOKEN`; copy these
