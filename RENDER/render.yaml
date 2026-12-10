@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: fire-robot-control-center
+    runtime: node
+    plan: free
+    region: singapore
+    rootDir: MAIN ROBOT
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DASHBOARD_TOKEN
+        generateValue: true
+      - key: DEVICE_TOKEN
+        generateValue: true
+      - key: ENABLE_SIMULATOR
+        value: "false"
