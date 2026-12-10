@@ -873,7 +873,9 @@ export default function Home() {
       if (error.message.toLowerCase().includes("authentication failed")) {
         connection.io.opts.reconnection = false;
         window.sessionStorage.removeItem("fireline-dashboard-token");
-        setMessage("Dashboard token rejected. Sign in with the current DASHBOARD_TOKEN from .env.");
+        setMessage(
+          "Dashboard token rejected. Use the current DASHBOARD_TOKEN from your control server's environment settings.",
+        );
         setStoredToken(null);
       } else {
         setMessage(
@@ -1606,7 +1608,9 @@ export default function Home() {
                 </div>
               </div>
               <p className="login-copy">
-                Enter the dashboard token printed when the control server started.
+                Enter the current DASHBOARD_TOKEN configured on the control
+                server. On Render, find it in your service's Environment
+                settings.
               </p>
               <label htmlFor="access-token">Dashboard token</label>
               <input
@@ -1820,6 +1824,34 @@ export default function Home() {
               </div>
             </div>
           </form>
+
+          <section className="sidebar-card">
+            <div className="sidebar-section-heading">
+              <h2>Real robot</h2>
+            </div>
+            <form
+              className="robot-selector sidebar-id-connect-form"
+              onSubmit={selectRobot}
+            >
+              <div className="sidebar-id-field">
+                <label htmlFor="sidebar-real-robot-id">ROBOT ID</label>
+                <div className="robot-selector-row sidebar-id-row">
+                  <input
+                    id="sidebar-real-robot-id"
+                    value={robotIdInput}
+                    onChange={(event) => setRobotIdInput(event.target.value)}
+                    maxLength={32}
+                    pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
+                    autoComplete="off"
+                    required
+                  />
+                  <button type="submit" disabled={!connected}>
+                    <span>CONNECT</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          </section>
 
           <section className="sidebar-card" hidden={!leftCards.includes("mode")}>
             <section className="sidebar-section">
