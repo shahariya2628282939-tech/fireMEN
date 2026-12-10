@@ -35,6 +35,10 @@ import {
   type RobotStatus,
   type TelemetryUpdate,
 } from "./protocol.js";
+import {
+  loadWhatsAppConfig,
+  sendWhatsAppFireAlert,
+} from "./whatsapp.js";
 
 interface ClientToServerEvents {
   "telemetry:report": (payload: unknown) => void;
@@ -112,6 +116,12 @@ const FIRE_STANDOFF_METERS = 6;
 const FIRE_PUMP_RANGE_METERS = 10;
 const ROBOT_TELEMETRY_STALE_MS = 5000;
 const DASHBOARD_ROOM = "dashboards";
+const whatsappConfig = loadWhatsAppConfig();
+if (!whatsappConfig) {
+  console.warn(
+    "[whatsapp] Fire alerts disabled; configure Meta WhatsApp Cloud API environment variables.",
+  );
+}
 const SIMULATOR_ENABLED =
   process.env.NODE_ENV === "development" || process.env.ENABLE_SIMULATOR === "true";
 
@@ -248,9 +258,38 @@ const activeMissions = new Map<string, {
 }>();
 const pendingSimulatedMissions = new Map<string, string>();
 const latestTelemetry = new Map<string, TelemetryUpdate>();
+const activeFireLastSeenAt = new Map<string, number>();
 const simulatedRobots = new Map<string, SimulatedRobot>();
 const httpTelemetryReceivedAt = new Map<string, number>();
 const httpTelemetryTimers = new Map<string, NodeJS.Timeout>();
+
+function reportFireAlertTransition(update: TelemetryUpdate) {
+  const now = Date.now();
+  if (update.fireDetected !== true) {
+    activeFireLastSeenAt.delete(update.robotId);
+    return;
+  }
+
+  const lastSeenAt = activeFireLastSeenAt.get(update.robotId);
+  activeFireLastSeenAt.set(update.robotId, now);
+  if (lastSeenAt !== undefined && now - lastSeenAt < ROBOT_TELEMETRY_STALE_MS) {
+    return;
+  }
+  if (!whatsappConfig) return;
+
+  const location = update.fireLocation ??
+    (update.gps.latitude !== null && update.gps.longitude !== null
+      ? { latitude: update.gps.latitude, longitude: update.gps.longitude }
+      : null);
+  void sendWhatsAppFireAlert(whatsappConfig, update.robotId, location).catch(
+    (error: unknown) => {
+      console.error(
+        `[whatsapp] Fire alert failed for ${update.robotId}:`,
+        error,
+      );
+    },
+  );
+}
 
 function handleHttpTelemetry(
   request: IncomingMessage,
@@ -332,6 +371,7 @@ function handleHttpTelemetry(
 
     const receivedAt = Date.now();
     const update: TelemetryUpdate = { ...telemetry, robotId, receivedAt };
+    reportFireAlertTransition(update);
     latestTelemetry.set(robotId, update);
     httpTelemetryReceivedAt.set(robotId, receivedAt);
     const existingTimer = httpTelemetryTimers.get(robotId);
@@ -987,6 +1027,7 @@ io.on("connection", (socket) => {
         robotId,
         receivedAt: Date.now(),
       };
+      reportFireAlertTransition(update);
       latestTelemetry.set(robotId, update);
       io.to(DASHBOARD_ROOM).emit("telemetry:update", update);
       emitRobotStatuses();
@@ -1150,7 +1191,10 @@ io.on("connection", (socket) => {
       return;
     }
 
-    if (controllerSocketId !== socket.id) {
+    if (
+      controllerSocketId !== socket.id &&
+      !(simulated && command === "AUTOPILOT_ON")
+    ) {
       socket.emit("control:error", {
         message: "Claim control before sending robot commands.",
         robotId,

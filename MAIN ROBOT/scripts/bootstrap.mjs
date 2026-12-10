@@ -27,7 +27,12 @@ if (process.env.RENDER) {
     `DASHBOARD_TOKEN=${dashboardToken}`,
     `DEVICE_TOKEN=${deviceToken}`,
     `DEVICE_TOKENS_JSON=${deviceTokens}`,
+    "SIM_ESP32_ID=sim-device-1",
+    "SIM_GPS_ID=sim-gps-1",
     "SIM_ROBOT_ID=sim-robot-1",
+    "REAL_ESP32_ID=",
+    "REAL_GPS_ID=",
+    "REAL_ROBOT_ID=robot-1",
     "",
   ].join("\n");
 

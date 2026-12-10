@@ -1145,7 +1145,14 @@ button:focus-visible, input:focus-visible {
 .map-navigation-button:disabled { opacity: .58; cursor: not-allowed; }
 .map-navigation-actions { display: flex; grid-column: 2; grid-row: 1; gap: 4px; }
 .follow-indicator { width: 7px; height: 7px; border-radius: 50%; background: #82908a; }
-.map-navigation-button.is-selected .follow-indicator { background: var(--green); box-shadow: 0 0 0 3px #294133; }
+.map-navigation-button.is-selected .follow-indicator {
+  background: var(--green);
+  animation: follow-status-pulse 1.5s ease-out infinite;
+}
+@keyframes follow-status-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(105 215 163 / 55%); }
+  70%, 100% { box-shadow: 0 0 0 6px rgb(105 215 163 / 0%); }
+}
 .map-navigation-status {
   grid-column: 1 / -1;
   min-height: 14px;
@@ -6021,4 +6028,46 @@ main.earth-shell[data-theme="light"] .side-panel .sidebar-toggle {
   .earth-shell .sidebar-card-rail {
     margin-top: 18px;
   }
+}
+
+.map-navigation-button.no-motion,
+.map-navigation-button.no-motion::after,
+.map-navigation-button.no-motion * {
+  animation: none !important;
+  transition: none !important;
+}
+
+.map-navigation-button.no-motion::after {
+  display: none !important;
+  transform: none !important;
+}
+
+.left-panel .sidebar-id-connect-form {
+  display: grid;
+  gap: 7px;
+}
+
+.left-panel .sidebar-id-connect-form .robot-selector-heading {
+  margin-bottom: 0;
+}
+
+.left-panel .sidebar-id-field {
+  display: grid;
+  gap: 4px;
+}
+
+.left-panel .sidebar-id-field > label {
+  color: #cbdbe4;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+}
+
+.left-panel .sidebar-id-row {
+  grid-template-columns: minmax(0, 1fr) 64px;
+}
+
+main.earth-shell[data-theme="light"] .left-panel .sidebar-id-field > label {
+  color: #43555b;
 }

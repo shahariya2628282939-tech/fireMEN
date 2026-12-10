@@ -42,7 +42,7 @@ if (!existsSync(envPath)) {
 
 // Python simulator ---------------------------------------------------------------
 if (!existsSync(resolve(simDir, "server", "app.py"))) {
-  warn(`Simulator folder not found next to ss/ (${simDir}). Real-robot mode still works.`);
+  warn(`Simulator folder not found at ${simDir}. Real-robot mode still works.`);
 } else {
   let found = null;
   for (const candidate of [["python3"], ["python"], ["py", "-3"]]) {

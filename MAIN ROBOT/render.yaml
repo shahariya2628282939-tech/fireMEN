@@ -1,16 +1,19 @@
-# Render Blueprint: one web service that serves the dashboard AND the Socket.IO
-# control server (the dashboard process proxies /socket.io to the control server).
-# Create it with: Render dashboard -> New -> Blueprint -> pick this repository.
 services:
   - type: web
     name: fire-robot-control-center
     runtime: node
-    buildCommand: npm install && npm run build
-    startCommand: npm run start
+    plan: free
+    region: singapore
+    rootDir: MAIN ROBOT
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
     healthCheckPath: /health
     envVars:
-      # Generate both values with:  node scripts/gen-secrets.mjs
+      - key: HOST
+        value: 0.0.0.0
       - key: DASHBOARD_TOKEN
-        sync: false
-      - key: DEVICE_TOKENS_JSON
-        sync: false
+        generateValue: true
+      - key: DEVICE_TOKEN
+        generateValue: true
+      - key: ENABLE_SIMULATOR
+        value: "false"

@@ -2,29 +2,59 @@
 
 ## Architecture
 
-Deploy the Next.js dashboard to Vercel and run `server/src/index.ts` as a
-separate, persistent Node.js service. The Socket.IO server owns in-memory
-device sessions and control leases; it is not part of the Vercel frontend
-build and should not be moved into a short-lived serverless function. The
-dashboard and software simulator use Socket.IO polling with a WebSocket
-upgrade. A dashboard-only Vercel deployment does not expose a USB serial port.
+For a simple deployment, the Render Blueprint below runs the static dashboard
+and persistent Socket.IO server in one Node.js web service. The dashboard
+proxies its Socket.IO connection to the server on the same origin. The server
+owns in-memory device sessions and control leases, so it must run as a
+persistent service rather than a serverless function. Vercel + Railway remains
+available as a separate-service alternative. A cloud deployment does not
+expose a USB serial port.
 
-## Deploy to Render
+## Deploy the dashboard and control server to Render
 
-Use the two-service Blueprint and step-by-step instructions in
-[`README-DEPLOY.md`](./README-DEPLOY.md). The dashboard and persistent
-Socket.IO control server must be deployed separately; the root `render.yaml`
-configures both services and keeps secret values out of the repository.
+1. Push the repository to GitHub. In Render, choose **New → Blueprint** and
+   select the repository. Because this app is in a subdirectory, set the
+   Blueprint file path to `MAIN ROBOT/render.yaml`.
+2. Review the Blueprint and create the service. It builds with `npm ci` and
+   `npm run build`, then starts both the website and Socket.IO server with
+   `npm start`. Render generates private `DASHBOARD_TOKEN` and `DEVICE_TOKEN`
+   values automatically. The `/health` check is proxied to the control server.
+3. Wait until the service is **Live**, then open
+   `https://<service-name>.onrender.com`. Sign into the dashboard with
+   `DASHBOARD_TOKEN` from the Render service's **Environment** page.
+4. Configure the ESP32 against that same public HTTPS origin. From `MAIN ROBOT`,
+   run `npm run robot:setup:direct`, choose public HTTPS, enter the Render URL,
+   Robot ID `robot-1`, and the `DEVICE_TOKEN` from the Render service's
+   **Environment** page. Upload the generated firmware configuration.
+5. Check `https://<service-name>.onrender.com/health` returns
+   `{"ok":true}`, then connect the ESP32 and confirm the dashboard shows live
+   telemetry before testing controls. See
+   [`firmware/esp32_direct/README.md`](./firmware/esp32_direct/README.md) for
+   wiring and safe hardware testing.
+
+This Blueprint intentionally uses Render's **Free** plan as requested. Free
+services can spin down after inactivity and may take time to wake; this is for
+testing/demo use, not dependable, always-on fire monitoring or emergency
+response. It is not safe to rely on the robot as a primary fire alarm.
+
+The Render setup keeps the dashboard and API on the same origin, so it does not
+need `NEXT_PUBLIC_CONTROL_SERVER_URL` or CORS allow-list changes. Simulator
+support is off by default. To enable it, set `ENABLE_SIMULATOR=true` and add a
+valid token for the simulator Robot ID to `DEVICE_TOKENS_JSON`; do not reuse
+the physical robot's token.
+
+For WhatsApp alerts, configure the optional Meta Cloud API variables in the
+same Render service's **Environment** page. Follow
+[`WhatsApp fire alerts`](./DEPLOYMENT.md#whatsapp-fire-alerts) and keep the API
+token server-side.
 
 ## Deploy the dashboard to Vercel
 
-1. Import the repository in Vercel and leave the project **Root Directory**
-   at the repository root. The root `vercel.json` selects Vercel's **Other**
-   framework preset, builds the web workspace, and stages the static site in
-   the `public` output directory. This avoids invoking the Next.js server
-   adapter for a static export.
-   Alternatively, set **Root Directory** to `web` and use `web/vercel.json` to
-   build directly into `out`.
+1. Import the repository in Vercel and set **Root Directory** to `MAIN ROBOT`.
+   The root `vercel.json` selects Vercel's **Other** framework preset, builds
+   the web workspace, and stages the static site in the `public` output
+   directory. This avoids invoking the Next.js server adapter for a static
+   export.
 2. Set `NEXT_PUBLIC_CONTROL_SERVER_URL` in the Vercel project to the public
    HTTPS URL of the persistent Socket.IO backend, for example
    `https://control.example.com`. Set `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` to a
@@ -44,23 +74,55 @@ configures both services and keeps secret values out of the repository.
 browser-visible configuration. Restrict the Maps key by website referrer and
 API. Do not put dashboard or device tokens in `NEXT_PUBLIC_*` variables.
 
-## Run the control server
+## Deploy the control server to Railway
 
-Host the Node server on a persistent service that supports long-lived Socket.IO
-connections. Configure its environment from the root `.env.example`, replacing
-all placeholder secrets with independent, randomly generated values:
+Set the Railway service **Root Directory** to `MAIN ROBOT`. The checked-in
+`railway.toml` builds and starts the server workspace and configures `/health`
+as its health check. Railway must run this as a persistent service that
+supports long-lived Socket.IO connections, not as a serverless function.
 
-- `DASHBOARD_TOKEN`: operator sign-in token.
-- `DEVICE_TOKENS_JSON`: map of provisioned Robot IDs to unique device tokens.
-- `CORS_ORIGIN`: exact Vercel dashboard origin(s), comma-separated.
-- `HOST=0.0.0.0` and the platform-provided `PORT`.
+- Set `DASHBOARD_TOKEN` and `DEVICE_TOKENS_JSON` to fresh private secrets.
+- Set `HOST=0.0.0.0`; Railway supplies `PORT`.
+- Set `ALLOWED_ORIGINS` to the exact Vercel dashboard origin(s), comma-separated.
+- Set `ENABLE_SIMULATOR=true` if production simulator support is required.
 - `OSRM_ROUTING_URL` (optional): base URL for an OSRM-compatible driving router.
   Simulator waypoint and return-home missions follow its road geometry and are
   rejected if routing fails or either endpoint is more than 100 m from a road.
   The default is the public OSRM demo service; use a self-hosted router for
   production or sensitive location data.
 
-Install dependencies and run the server from the repository root:
+Generate tokens locally with `node scripts/gen-secrets.mjs`; store them only in
+Railway's Variables. Set `NEXT_PUBLIC_CONTROL_SERVER_URL` in Vercel to the
+Railway public HTTPS URL, then confirm the exact Vercel origin is allowed in
+Railway before connecting. For full setup steps, see
+[`README-DEPLOY.md`](./README-DEPLOY.md).
+
+### WhatsApp fire alerts
+
+The authenticated control server sends one WhatsApp template message when a
+physical robot first reports fire; it does not send repeated messages for each
+telemetry update. It sends another alert after fire clears and is detected
+again, or after telemetry has been stale for five seconds. Simulator readings
+do not send alerts.
+
+1. Set up Meta WhatsApp Cloud API and create/approve a message template with
+   exactly two body placeholders, for example:
+   `Fire detected by {{1}}. Location: {{2}}. Check the fire response dashboard.`
+   The recipient must have opted in to receive WhatsApp messages from your
+   business.
+2. Add `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`,
+   `WHATSAPP_ALERT_TO`, `WHATSAPP_ALERT_TEMPLATE`, and
+   `WHATSAPP_ALERT_LANGUAGE` to the persistent server's private environment
+   variables. Use the recipient's international phone number; the server
+   removes an optional leading `+` for Meta's API.
+   `WHATSAPP_GRAPH_API_VERSION` is optional and defaults to `v22.0`.
+3. Keep the access token on the server only—never put it in `NEXT_PUBLIC_*`,
+   the website, or ESP32 `config.h`. The server reports API/network errors in
+   its logs. With no WhatsApp credentials configured, website monitoring and
+   control continue to work and WhatsApp alerts remain disabled.
+
+For local development, install dependencies and run the server from this
+directory:
 
 ```sh
 npm ci
@@ -96,9 +158,16 @@ and uses the same device contract as the simulator, so the dashboard cannot tell
 them apart. See `../PLAN_BN.md` for wiring, secrets, deployment and the
 step-by-step test sequence.
 
-The separate Python room simulator (`../fire-fighting-robot-demo`) connects with
-`CONTROL_SERVER_URL`, `SIM_ROBOT_ID=sim-robot-1` and its device token, and
-answers missions exactly like the ESP32 gateway does.
+For the listed wiring with the sensors, motors, pump, servo, and GPS connected
+directly to one ESP32 (without an UNO), use
+[`firmware/esp32_direct`](./firmware/esp32_direct/README.md). Its autopilot is
+local obstacle avoidance and flame response; it does not support GPS waypoint
+navigation.
+
+The separate Python room simulator (`../demo ROBOT`) connects to the same
+Socket.IO server using `CONTROL_SERVER_URL`, `SIM_ROBOT_ID` and its matching
+entry in `DEVICE_TOKENS_JSON`, and answers missions like the ESP32 gateway.
+Run it with `npm run demo:sim`; the launcher loads the shared `.env` settings.
 
 ## Checks
 

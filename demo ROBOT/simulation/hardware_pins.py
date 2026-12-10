@@ -13,11 +13,13 @@ PIN_MAP = {
     "ir_F": "A1",
     "ir_L": "A2",
     "servo": "A4",
+    "relay": "A5",
     "pump": "A5",
 }
 
 SERIAL_BAUD = 9600
 DEFAULT_SPEED = 160
+RELAY_ACTIVE_LOW = True
 SENSOR_CLEAR_VALUE = 1023
 SENSOR_MIN_VALUE = 100
 SERVO_HOME = 90
@@ -47,6 +49,7 @@ class SimulatedPins:
     ir_F: int
     ir_L: int
     servo: int
+    relay: int
     pump: int
 
     def as_dict(self) -> dict[str, int]:
@@ -61,5 +64,6 @@ class SimulatedPins:
             "ir_F": self.ir_F,
             "ir_L": self.ir_L,
             "servo": self.servo,
+            "relay": self.relay,
             "pump": self.pump,
         }

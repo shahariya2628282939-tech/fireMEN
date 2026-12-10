@@ -23,9 +23,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import ActiveUnitCard, {
-  type ActiveUnitStatus,
-} from "@/components/ActiveUnitCard";
+import { collectActiveFireSignals } from "@/components/map-overlays/fire-signals";
 import {
   type FormEvent,
   type PointerEvent,
@@ -55,6 +53,12 @@ const MAX_EVENT_ENTRIES = 12;
 const MAX_SIGNAL_HISTORY_ENTRIES = 50;
 const DEFAULT_REAL_ROBOT_ID =
   process.env.NEXT_PUBLIC_REAL_ROBOT_ID?.trim() || "robot-1";
+const DEFAULT_SIMULATOR_ESP32_ID =
+  process.env.NEXT_PUBLIC_SIM_ESP32_ID?.trim() || "sim-device-1";
+const DEFAULT_SIMULATOR_GPS_ID =
+  process.env.NEXT_PUBLIC_SIM_GPS_ID?.trim() || "";
+const DEFAULT_SIMULATOR_ROBOT_ID =
+  process.env.NEXT_PUBLIC_SIM_ROBOT_ID?.trim() || "sim-robot-1";
 const THEME_STORAGE_KEY = "fireline-dashboard-theme";
 const LEFT_SIDEBAR_STORAGE_KEY = "fireline-dashboard-left-sidebar-open";
 const RIGHT_SIDEBAR_STORAGE_KEY = "fireline-dashboard-right-sidebar-open";
@@ -112,7 +116,6 @@ type RealConnectionAttempt = {
 };
 
 const LEFT_SIDEBAR_CARDS = [
-  { id: "fleet", label: "Robot fleet", icon: Radio },
   { id: "mode", label: "Operation mode", icon: Activity },
   { id: "manual", label: "Manual control", icon: ArrowUp },
   { id: "location", label: "Robot location and mission", icon: MapPin },
@@ -276,6 +279,10 @@ export default function Home() {
   const [message, setMessage] = useState("");
   const [now, setNow] = useState(Date.now());
   const [modeRequest, setModeRequest] = useState<RequestedMode | null>(null);
+  const [mapAnimationRequest, setMapAnimationRequest] = useState<{
+    id: number;
+    mode: RequestedMode;
+  } | null>(null);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [sidebarPreferencesLoaded, setSidebarPreferencesLoaded] = useState(false);
@@ -293,8 +300,15 @@ export default function Home() {
     running: false,
   });
   const [simulatorDialogOpen, setSimulatorDialogOpen] = useState(false);
-  const [simulatorDeviceId, setSimulatorDeviceId] = useState("");
-  const [simulatorRobotId, setSimulatorRobotId] = useState("");
+  const [simulatorDeviceId, setSimulatorDeviceId] = useState(
+    DEFAULT_SIMULATOR_ESP32_ID,
+  );
+  const [simulatorGpsId, setSimulatorGpsId] = useState(
+    DEFAULT_SIMULATOR_GPS_ID,
+  );
+  const [simulatorRobotId, setSimulatorRobotId] = useState(
+    DEFAULT_SIMULATOR_ROBOT_ID,
+  );
   const [fireSignalCountsByRobot, setFireSignalCountsByRobot] = useState<
     Record<string, number>
   >({});
@@ -330,6 +344,7 @@ export default function Home() {
     ((action: MissionAction, robotId: string, fireResponse?: boolean, target?: { latitude: number; longitude: number }) => void) | null
   >(null);
   const modeRequestTimeout = useRef<number | null>(null);
+  const mapAnimationSequence = useRef(0);
   const telemetry = telemetryByRobot[selectedRobotId] ?? null;
   const selectedTelemetryRef = useRef<TelemetryUpdate | null>(telemetry);
   selectedTelemetryRef.current = telemetry;
@@ -339,6 +354,11 @@ export default function Home() {
   const activeRobotCount = robotStatuses.filter((status) => status.connected).length;
   const telemetryFresh =
     !!telemetry && now - telemetry.receivedAt <= TELEMETRY_STALE_MS;
+  const activeFireSignals = collectActiveFireSignals(
+    Object.values(telemetryByRobot),
+    now,
+    TELEMETRY_STALE_MS,
+  );
   const robotOnline = !!selectedRobotStatus?.connected && telemetryFresh;
   const connectionPanelStatus =
     !connected || (connectionPanelMode === "simulator" && !simulatorState.enabled)
@@ -354,34 +374,6 @@ export default function Home() {
           : "Waiting";
   const deviceTokenConfigured =
     deviceTokenConfiguredByRobot[robotIdInput.trim()] ?? null;
-  const robotCardStatus =
-    robotSelectionMode === "none"
-      ? "No robot connected"
-      : robotSelectionMode === "simulator"
-        ? robotOnline
-          ? "Simulator online"
-          : simulatorState.message &&
-              !simulatorState.message.startsWith("Starting")
-            ? `Error: ${simulatorState.message}`
-            : "Starting simulator…"
-        : robotOnline
-          ? "Online"
-          : realConnectionAttempt?.error
-            ? `Error: ${realConnectionAttempt.error}`
-            : realConnectionAttempt?.receivedTelemetry ||
-                (realConnectionAttempt &&
-                  now - realConnectionAttempt.startedAt > TELEMETRY_STALE_MS)
-              ? "Offline"
-              : "Connecting…";
-  const activeUnitStatus: ActiveUnitStatus =
-    robotCardStatus.startsWith("Error:") ||
-    (robotSelectionMode === "real" && !!realConnectionAttempt?.error)
-      ? "error"
-      : robotOnline
-        ? robotSelectionMode === "simulator" ? "sim" : "live"
-        : robotCardStatus === "Connecting…" || robotCardStatus.startsWith("Starting")
-          ? "connecting"
-          : "offline";
   const robotMode = getRobotMode(telemetry?.mode);
   const fireSignal = getFireSignalStatus(telemetryFresh ? telemetry : null);
   const fireSignalCount = fireSignalCountsByRobot[selectedRobotId] ?? 0;
@@ -1402,18 +1394,6 @@ export default function Home() {
     connectRealRobot(robotId);
   };
 
-  const quickSelectRobot = (mode: "simulator" | "real") => {
-    setConnectionPanelMode(mode);
-    if (robotIdMasked) {
-      setRobotIdInput(mode === "simulator" ? "sim-robot-1" : DEFAULT_REAL_ROBOT_ID);
-      setRobotIdMasked(false);
-    } else if (mode === "simulator" && robotIdInput === DEFAULT_REAL_ROBOT_ID) {
-      setRobotIdInput("sim-robot-1");
-    } else if (mode === "real" && robotIdInput === "sim-robot-1") {
-      setRobotIdInput(DEFAULT_REAL_ROBOT_ID);
-    }
-  };
-
   const copyRobotSetupValues = async () => {
     const robotId = robotIdInput.trim() || DEFAULT_REAL_ROBOT_ID;
     const values = [
@@ -1531,10 +1511,15 @@ export default function Home() {
   };
 
   const requestMode = (requestedMode: RequestedMode) => {
-    if (!socket?.connected || !hasControl || !robotOnline) {
+    const simulatorConnected = telemetry?.simulated === true;
+    if (!socket?.connected || (!hasControl && !simulatorConnected) || !robotOnline) {
       setMessage("A live robot connection and operator control are required to change mode.");
       return;
     }
+    setLeftOpen(false);
+    setRightOpen(false);
+    setMapControlsVisible(false);
+    setMapAnimationRequest({ id: ++mapAnimationSequence.current, mode: requestedMode });
     if (robotMode === requestedMode) return;
 
     stopMovement(false);
@@ -1697,7 +1682,9 @@ export default function Home() {
             robotAddress={locationName}
             controlsVisible={mapControlsVisible}
             fire={telemetry?.fireDetected === true ? fireLocation : null}
+            fireSignals={activeFireSignals}
             route={telemetry?.route ?? null}
+            animationRequest={mapAnimationRequest}
           />
           {!gpsAvailable && (
             <div className="map-overlay">
@@ -1758,6 +1745,12 @@ export default function Home() {
           inert={!leftOpen}
         >
           <div className="side-panel-content">
+          <div className="telemetry-panel-heading">
+            <div>
+              <span>DEVICE SETUP</span>
+              <h2>Device connection</h2>
+            </div>
+          </div>
           <nav className="sidebar-card-rail" aria-label="Robot controls cards">
             {LEFT_SIDEBAR_CARDS.map(({ id, label, icon: Icon }) => (
               <button
@@ -1772,137 +1765,63 @@ export default function Home() {
               </button>
             ))}
           </nav>
-
-          <section className="sidebar-card" hidden={!leftCards.includes("fleet")}>
-            <ActiveUnitCard
-              robotId={selectedRobotId || null}
-              mode={connectionPanelMode}
-              status={activeUnitStatus}
-              lastTelemetryAt={telemetry?.receivedAt ?? null}
-              battery={telemetry?.battery}
-              onModeChange={quickSelectRobot}
-            />
-            <form className="robot-selector" onSubmit={selectRobot}>
-              <div className="robot-selector-heading">
-                <div>
-                  <span className="robot-selector-kicker">Unit selector</span>
-                  <label htmlFor="active-robot-id">Robot ID</label>
-                </div>
-                <div className="active-robot-count" title={`${activeRobotCount} active robots`}>
-                  <span className="status-dot" />
-                  <strong>{activeRobotCount}</strong>
-                  <span>ONLINE</span>
-                </div>
-              </div>
-              <div className="robot-selector-row">
-                <div className="robot-id-input-shell">
-                  <Crosshair size={14} aria-hidden="true" />
-                  <input
-                    id="active-robot-id"
-                    className={robotIdMasked || robotIdInput.trim() ? "has-robot-id" : ""}
-                    list="active-robot-ids"
-                    value={robotIdMasked ? "******" : robotIdInput}
-                    onFocus={() => {
-                      if (robotIdMasked) {
-                        setRobotIdInput("");
-                        setRobotIdMasked(false);
-                      }
-                    }}
-                    onChange={(event) => {
-                      setRobotIdInput(event.target.value);
-                      setRobotIdMasked(false);
-                    }}
-                    maxLength={32}
-                    pattern={robotIdMasked ? undefined : "[A-Za-z0-9][A-Za-z0-9._-]{0,31}"}
-                    aria-label={robotIdMasked ? "Selected Robot ID hidden. Focus to enter a different ID." : "Robot ID to select"}
-                    placeholder="Enter identifier"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-                </div>
-                <datalist id="active-robot-ids">
-                  {[...new Set([
-                    ...savedRobotIds,
-                    ...robotStatuses.map((status) => status.robotId),
-                  ])].map((robotId) => (
-                    <option key={robotId} value={robotId} />
-                  ))}
-                </datalist>
-                <button
-                  type="submit"
-                  aria-label={`Add Robot ID for ${connectionPanelMode === "real" ? "real robot" : "simulator"}`}
-                >
-                  <span>ADD</span>
-                  <ArrowRight size={12} aria-hidden="true" />
+          <form
+            className="robot-selector sidebar-id-connect-form"
+            onSubmit={startSimulator}
+          >
+            <div className="sidebar-id-field">
+              <label htmlFor="sidebar-esp32-id">ESP32 ID</label>
+              <div className="robot-selector-row sidebar-id-row">
+                <input
+                  id="sidebar-esp32-id"
+                  value={simulatorDeviceId}
+                  onChange={(event) => setSimulatorDeviceId(event.target.value)}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
+                  autoComplete="off"
+                  required
+                />
+                <button type="submit">
+                  <span>CONNECT</span>
                 </button>
               </div>
-            </form>
-            {connectionPanelMode === "real" ? (
-              <div className="robot-connection-details" aria-label="Real robot connection details">
-                <div className="detail-row">
-                  <span>ESP32 connection</span>
-                  <strong>{connectionPanelStatus}</strong>
-                </div>
-                <div className="detail-row">
-                  <span>Server</span>
-                  <strong>{controlEndpoint.host}:{controlEndpoint.port}</strong>
-                </div>
-                <div className="detail-row">
-                  <span>Socket / TLS</span>
-                  <strong>{controlEndpoint.useTls ? "wss · TLS enabled" : "ws · TLS disabled"}</strong>
-                </div>
-                <div className="detail-row">
-                  <span>Device token</span>
-                  <strong>
-                    {deviceTokenConfigured === null
-                      ? connected ? "Checking" : "Unavailable"
-                      : deviceTokenConfigured ? "Configured" : "Not configured"}
-                  </strong>
-                </div>
-                <ol className="robot-setup-steps">
-                  <li>Connect the ESP32 to 2.4 GHz Wi-Fi.</li>
-                  <li>Run <code>npm run robot:setup</code>.</li>
-                  <li>Upload the ESP32 firmware.</li>
-                  <li>Wait for “Authenticated with the control server” in Serial Monitor.</li>
-                  <li>Choose Real robot, select <code>robot-1</code>, then press ADD.</li>
-                </ol>
-                <button
-                  type="button"
-                  className="copy-setup-values"
-                  onClick={() => void copyRobotSetupValues()}
-                >
-                  {setupValuesCopied ? "SETUP VALUES COPIED" : "COPY SETUP VALUES"}
+            </div>
+            <div className="sidebar-id-field">
+              <label htmlFor="sidebar-gps-id">GPS ID</label>
+              <div className="robot-selector-row sidebar-id-row">
+                <input
+                  id="sidebar-gps-id"
+                  value={simulatorGpsId}
+                  onChange={(event) => setSimulatorGpsId(event.target.value)}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
+                  autoComplete="off"
+                />
+                <button type="submit">
+                  <span>CONNECT</span>
                 </button>
               </div>
-            ) : (
-              <div className="robot-connection-details" aria-label="Simulator connection details">
-                <div className="detail-row">
-                  <span>Simulator</span>
-                  <strong>
-                    {!simulatorState.enabled
-                      ? "Disabled"
-                      : simulatorState.running ? "Running" : "Stopped"}
-                  </strong>
-                </div>
-                <button
-                  type="button"
-                  className="simulator-settings-button"
-                  onClick={() => setSimulatorDialogOpen(true)}
-                >
-                  Simulator settings
+            </div>
+            <div className="sidebar-id-field">
+              <label htmlFor="sidebar-robot-id">ROBOT ID</label>
+              <div className="robot-selector-row sidebar-id-row">
+                <input
+                  id="sidebar-robot-id"
+                  value={simulatorRobotId}
+                  onChange={(event) => setSimulatorRobotId(event.target.value)}
+                  maxLength={32}
+                  pattern="[A-Za-z0-9][A-Za-z0-9._-]{0,31}"
+                  autoComplete="off"
+                  required
+                />
+                <button type="submit">
+                  <span>CONNECT</span>
                 </button>
               </div>
-            )}
-          </section>
+            </div>
+          </form>
 
           <section className="sidebar-card" hidden={!leftCards.includes("mode")}>
-            <div className={`control-lock ${hasControl ? "control-held" : ""}`}>
-              <span className={`control-status-dot ${hasControl ? "active" : ""}`} />
-              <span>{hasControl ? "Operator control held" : controlOccupied ? "Another operator is driving" : "Control not held"}</span>
-              {!hasControl && connected && !controlOccupied && (
-                <button className="claim-button" onClick={() => socket?.emit("control:claim")}>Claim</button>
-              )}
-            </div>
             <section className="sidebar-section">
               <div className="sidebar-section-heading">
                 <h2>Driving mode</h2>
@@ -1914,7 +1833,7 @@ export default function Home() {
                 <button
                   className={`mode-option ${robotMode === "manual" ? "mode-option-active" : ""}`}
                   aria-pressed={robotMode === "manual"}
-                  disabled={!hasControl || !robotOnline || modeRequest !== null}
+                  disabled={(!hasControl && telemetry?.simulated !== true) || !robotOnline || modeRequest !== null}
                   onClick={() => requestMode("manual")}
                 >
                   <ArrowUp size={17} />
@@ -1923,7 +1842,7 @@ export default function Home() {
                 <button
                   className={`mode-option ${robotMode === "autopilot" ? "mode-option-active mode-option-auto" : ""}`}
                   aria-pressed={robotMode === "autopilot"}
-                  disabled={!hasControl || !robotOnline || modeRequest !== null}
+                  disabled={(!hasControl && telemetry?.simulated !== true) || !robotOnline || modeRequest !== null}
                   onClick={() => requestMode("autopilot")}
                 >
                   <Crosshair size={17} />
@@ -2194,7 +2113,7 @@ export default function Home() {
                 : "Start fire response"}
             </button>
             <p className="sensor-footnote">
-              A reported fire GPS fix is shown as a pulsing map marker and route. Selecting the marker frames both locations; starting response requires an explicit operator action.
+              A reported fire GPS fix is used by Follow mode. Starting response requires an explicit operator action.
             </p>
           </section>
 

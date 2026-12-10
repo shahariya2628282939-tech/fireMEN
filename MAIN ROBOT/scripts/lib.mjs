@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const envPath = resolve(root, ".env");
-export const simDir = resolve(root, "..", "fire-fighting-robot-demo");
+export const simDir = resolve(root, "..", "demo ROBOT");
 export const isWindows = process.platform === "win32";
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR;

@@ -40,6 +40,7 @@ class SimulationTests(unittest.TestCase):
         })
         self.assertEqual(pins["enA"], DEFAULT_SPEED)
         self.assertEqual(pins["enB"], DEFAULT_SPEED)
+        self.assertEqual(pins["relay"], 1)
         self.assertEqual(pins["pump"], 0)
         self.assertEqual(pins["servo"], 90)
 
@@ -62,7 +63,24 @@ class SimulationTests(unittest.TestCase):
         self.assertEqual(PIN_MAP["ir_F"], "A1")
         self.assertEqual(PIN_MAP["ir_L"], "A2")
         self.assertEqual(PIN_MAP["servo"], "A4")
+        self.assertEqual(PIN_MAP["relay"], "A5")
         self.assertEqual(PIN_MAP["pump"], "A5")
+
+    def test_active_low_relay_tracks_manual_pump_output(self) -> None:
+        self.logic.set_mode("MANUAL", self.environment)
+        self.assertEqual(self.logic.pin_state(self.environment)["relay"], 1)
+
+        self.logic.set_manual_pump(True)
+        self.logic.update(self.environment, 0.05)
+        pins = self.logic.pin_state(self.environment)
+        self.assertEqual(pins["pump"], 1)
+        self.assertEqual(pins["relay"], 0)
+
+        self.logic.set_manual_pump(False)
+        self.logic.update(self.environment, 0.05)
+        pins = self.logic.pin_state(self.environment)
+        self.assertEqual(pins["pump"], 0)
+        self.assertEqual(pins["relay"], 1)
 
     def test_pdf_fire_cutoff_boundaries_and_priority(self) -> None:
         zone = self.logic._flame_zone

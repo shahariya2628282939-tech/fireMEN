@@ -1,15 +1,16 @@
 "use client";
 
 import { Box, Globe, LocateFixed, Search } from "lucide-react";
-import { memo, useEffect, useRef, useState, type FormEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { TelemetryUpdate } from "@/lib/protocol";
+import { createFireOverlay } from "../../../../fire-overlay.js";
 import {
-  createDistanceLabelMarker,
+  createButtonPinAnimation,
   createFireMarker,
   createRobotMarker,
-  createRouteFlowMarker,
   createSelectedLocationMarker,
   type GoogleMarkerElement,
+  type MarkerOverlay,
 } from "./map-overlays/markers";
 import {
   advanceFirePhase,
@@ -17,17 +18,14 @@ import {
   FIRE_EXTINGUISH_DURATION_MS,
   INITIAL_FIRE_PHASE,
 } from "./map-overlays/fire-phase";
-import {
-  animateFireParticles,
-  type FireParticleAnimation,
-} from "./map-overlays/fire-particles";
+import type { ActiveFireSignal } from "./map-overlays/fire-signals";
 import overlayStyles from "./map-overlays/overlays.module.css";
-import { createWaterSpray, type WaterSpray } from "./map-overlays/water-spray";
 import { SmoothTracker } from "./map-animations/smooth-motion";
 import {
   followFraming,
-  groundOffsetToScreen,
-  pixelsPerMeter,
+  overlayZoomScale,
+  projectRelativeToAnchors,
+  routeFraming,
 } from "./map-animations/screen-projection";
 
 interface GoogleMapProps {
@@ -36,12 +34,31 @@ interface GoogleMapProps {
   robotAddress: string;
   controlsVisible: boolean;
   fire?: Coordinates | null;
+  fireSignals?: ActiveFireSignal[];
   route?: Coordinates[] | null;
+  animationRequest?: { id: number; mode: "manual" | "autopilot" } | null;
 }
 
 interface Coordinates {
   latitude: number;
   longitude: number;
+}
+
+interface FireAnimation {
+  setFire(point: { lat: number; lng: number }): void;
+  startAutopilot(route: { lat: number; lng: number }[]): void;
+  startManual(): void;
+  setTruck(point: { lat: number; lng: number }, heading?: number): void;
+  spray(on: boolean): boolean;
+  tick(timestamp: number): void;
+  clear(): void;
+  destroy(): void;
+}
+
+interface FireAnimationPosition {
+  lat: number;
+  lng: number;
+  heading: number;
 }
 
 interface PlaceResult extends Coordinates {
@@ -89,9 +106,9 @@ interface GooglePolyline3DElement extends HTMLElement {
   strokeWidth: number;
   geodesic: boolean;
   drawsOccludedSegments: boolean;
-  altitudeMode?: string;
-  outerColor?: string;
-  outerWidth?: number;
+  altitudeMode: "CLAMP_TO_GROUND";
+  outerColor: string;
+  outerWidth: number;
 }
 
 interface MapClickEvent extends Event {
@@ -113,11 +130,8 @@ const INITIAL_CAMERA_TILT = 62;
 /** The map never stops turning: a slow, steady drone-style orbit. */
 const ROTATION_DEGREES_PER_SECOND = 3;
 const FOLLOW_CAMERA_TILT = 58;
-const CAMERA_EASE_PER_SECOND = 2.2;
-const ROUTE_WRITE_INTERVAL_MS = 50;
-const SPRAY_MIN_PIXELS = 48;
-const SPRAY_MAX_PIXELS = 135;
 const MAP_POSITION_UPDATE_DISTANCE_METERS = 0.02;
+const USER_INTERACTION_PAUSE_MS = 850;
 const FOLLOW_STATUS_MESSAGE = "Following the robot and the fire from an orbiting drone view.";
 const GOOGLE_MAPS_SCRIPT_ID = "google-maps-javascript-api";
 const GOOGLE_MAPS_SCRIPT_URL = "https://maps.googleapis.com/maps/api/js";
@@ -164,6 +178,10 @@ function distanceMeters(first: Coordinates, second: Coordinates): number {
     latitudeDelta * 6_371_000,
     longitudeDelta * 6_371_000 * Math.cos(meanLatitude),
   );
+}
+
+function formatDistance(distance: number): string {
+  return distance >= 1_000 ? `${(distance / 1_000).toFixed(1)} km` : `${Math.round(distance)} m`;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -216,6 +234,30 @@ function readPlaceResults(payload: unknown): PlaceResult[] {
   return results;
 }
 
+function markerScreenPoint(
+  marker: GoogleMarkerElement | null,
+  host: HTMLElement,
+): { x: number; y: number } | null {
+  if (!marker || marker.style.display === "none") return null;
+  const markerRect = marker.getBoundingClientRect();
+  const hostRect = host.getBoundingClientRect();
+  return {
+    x: markerRect.left + markerRect.width / 2 - hostRect.left,
+    y: markerRect.bottom - hostRect.top,
+  };
+}
+
+function createProjectionMarker(map: HTMLElement): GoogleMarkerElement {
+  const marker = document.createElement("gmp-marker") as GoogleMarkerElement;
+  marker.altitudeMode = "CLAMP_TO_GROUND";
+  marker.anchorLeft = "-50%";
+  marker.anchorTop = "-50%";
+  marker.style.opacity = "0";
+  marker.style.pointerEvents = "none";
+  map.append(marker);
+  return marker;
+}
+
 function loadGoogleMaps3D(apiKey: string): Promise<void> {
   const elements = ["gmp-map-3d", "gmp-marker", "gmp-polyline-3d"];
   if (elements.every((name) => customElements.get(name))) return Promise.resolve();
@@ -261,6 +303,8 @@ function loadGoogleMaps3D(apiKey: string): Promise<void> {
 
 function shouldSkipMapRender(previous: GoogleMapProps, next: GoogleMapProps): boolean {
   if (
+    !sameFireSignals(previous.fireSignals, next.fireSignals) ||
+    previous.animationRequest?.id !== next.animationRequest?.id ||
     previous.theme !== next.theme ||
     previous.telemetry?.robotId !== next.telemetry?.robotId ||
     previous.telemetry?.heading !== next.telemetry?.heading ||
@@ -293,18 +337,68 @@ function shouldSkipMapRender(previous: GoogleMapProps, next: GoogleMapProps): bo
   return Math.hypot(latitudeDistance, longitudeDistance) < MAP_POSITION_UPDATE_DISTANCE_METERS;
 }
 
-function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, route }: GoogleMapProps) {
+function sameFireSignals(
+  previous: ActiveFireSignal[] = [],
+  next: ActiveFireSignal[] = [],
+): boolean {
+  return (
+    previous.length === next.length &&
+    previous.every((signal, index) => {
+      const nextSignal = next[index];
+      return (
+        signal.robotId === nextSignal.robotId &&
+        signal.latitude === nextSignal.latitude &&
+        signal.longitude === nextSignal.longitude
+      );
+    })
+  );
+}
+
+function replayMarkerAnimation(marker: HTMLElement | null): void {
+  if (!marker) return;
+  marker.classList.remove("is-animating");
+  void marker.offsetWidth;
+  marker.classList.add("is-animating");
+}
+
+function GoogleMap({
+  telemetry,
+  theme,
+  robotAddress,
+  controlsVisible,
+  fire,
+  fireSignals = [],
+  route,
+  animationRequest,
+}: GoogleMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<GoogleMap3DElement | null>(null);
   const robotMarkerRef = useRef<GoogleMarkerElement | null>(null);
   const robotMarkerContentRef = useRef<HTMLDivElement | null>(null);
+  const headingProjectionMarkerRef = useRef<GoogleMarkerElement | null>(null);
+  const truckProjectionMarkerRef = useRef<GoogleMarkerElement | null>(null);
   const fireMarkerRef = useRef<GoogleMarkerElement | null>(null);
+  const fireSignalMarkersRef = useRef(new Map<string, MarkerOverlay>());
+  const routePolylineRef = useRef<GooglePolyline3DElement | null>(null);
+  const routePolylineLastWriteAtRef = useRef(0);
   const selectedMarkerRef = useRef<GoogleMarkerElement | null>(null);
-  const routeRef = useRef<GooglePolyline3DElement | null>(null);
-  const routeFlowMarkerRef = useRef<GoogleMarkerElement | null>(null);
-  const routeFlowStartedAtRef = useRef<number | null>(null);
+  const robotButtonPinRef = useRef<MarkerOverlay | null>(null);
+  const followButtonPinRef = useRef<MarkerOverlay | null>(null);
+  const fireAnimationRef = useRef<FireAnimation | null>(null);
+  const animationZoomBaseRef = useRef(1);
+  const animationModeRef = useRef<"manual" | "autopilot" | null>(null);
+  const animationFireRef = useRef<Coordinates | null>(null);
+  const animationRobotRef = useRef<Coordinates | null>(null);
+  const animationPositionRef = useRef<FireAnimationPosition | null>(null);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const pumpActiveRef = useRef(telemetry?.pump === true);
+  pumpActiveRef.current = telemetry?.pump === true;
+  const uiModeSelectedRef = useRef(animationRequest !== null && animationRequest !== undefined);
+  uiModeSelectedRef.current = animationRequest !== null && animationRequest !== undefined;
+  const robotHeadingRef = useRef(telemetry?.heading);
+  robotHeadingRef.current = telemetry?.heading;
   const firePhaseRef = useRef(INITIAL_FIRE_PHASE);
-  const fireParticlesRef = useRef<FireParticleAnimation | null>(null);
   const fireExtinguishTimeoutRef = useRef<number | null>(null);
   const trackerRef = useRef(new SmoothTracker());
   const followTargetRef = useRef<Coordinates | null>(null);
@@ -313,12 +407,10 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
   const hasFixRef = useRef(false);
   const flightUntilRef = useRef(0);
   const pointerDownRef = useRef(false);
+  const userInteractionUntilRef = useRef(0);
   const userZoomOverrideRef = useRef(false);
-  const sprayRef = useRef<WaterSpray | null>(null);
-  const distanceLabelRef = useRef<ReturnType<typeof createDistanceLabelMarker> | null>(null);
   const fireDisplayRef = useRef<Coordinates | null>(null);
   const lastFireRef = useRef<Coordinates | null>(null);
-  const routePropRef = useRef<Coordinates[] | null>(null);
   const lastSearchAtRef = useRef(0);
   const lastMapClickRef = useRef<{ at: number } | null>(null);
   const [mapReady, setMapReady] = useState(false);
@@ -333,7 +425,12 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
   const [suggestionError, setSuggestionError] = useState("");
   const [selectedLocation, setSelectedLocation] = useState<MapLocation | null>(null);
   const [following, setFollowing] = useState(false);
+  const [viewsActive, setViewsActive] = useState(false);
+  const viewsActiveRef = useRef(false);
   const [searchMessage, setSearchMessage] = useState("");
+  const [mapViewMode, setMapViewMode] = useState<"2d" | "3d">("3d");
+  const mapViewModeRef = useRef<"2d" | "3d">("3d");
+  mapViewModeRef.current = mapViewMode;
   const latitude = telemetry?.gps.latitude;
   const longitude = telemetry?.gps.longitude;
 
@@ -345,6 +442,7 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     const map = mapRef.current;
     if (!map) return;
     flightUntilRef.current = performance.now() + durationMillis + 120;
+    map.stopCameraAnimation();
     map.flyCameraTo({
       endCamera: {
         ...end,
@@ -352,6 +450,144 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
       },
       durationMillis,
     });
+  };
+
+  const setCameraImmediately = (end: { center: LatLngAltitude; range: number; tilt: number }) => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.stopCameraAnimation();
+    flightUntilRef.current = 0;
+    map.center = end.center;
+    map.range = end.range;
+    map.tilt = end.tilt;
+  };
+
+  const startFireAnimation = useCallback((mode: "manual" | "autopilot"): boolean => {
+    const map = mapRef.current;
+    const animation = fireAnimationRef.current;
+    if (!map || !animation) return false;
+
+    const fireTarget = fireDisplayRef.current;
+    const robot = followTargetRef.current;
+    if (!fireTarget || !robot) return false;
+    animationModeRef.current = mode;
+    animationFireRef.current = fireTarget;
+    animationRobotRef.current = robot;
+    animationPositionRef.current = null;
+    let framingPoints: Coordinates[] = [robot, fireTarget];
+
+    const fireMarker = fireMarkerRef.current;
+    if (fireMarker) {
+      const firePin = fireMarker.querySelector<HTMLElement>(".fire-location-pin");
+      if (firePin) firePin.style.display = "";
+      fireMarker.position = toGoogleCoordinates(fireTarget);
+      fireMarker.style.display = "";
+      fireMarker.style.opacity = "0";
+    }
+    const robotMarker = robotMarkerRef.current;
+    if (robotMarker) {
+      robotMarker.position = toGoogleCoordinates(robot);
+      robotMarker.style.display = "";
+      robotMarker.style.opacity = "0";
+    }
+
+    animation.setFire({ lat: fireTarget.latitude, lng: fireTarget.longitude });
+    if (mode === "autopilot") {
+      const roadRoute = routeRef.current;
+      const roadRouteMatchesTargets =
+        roadRoute !== undefined &&
+        roadRoute !== null &&
+        roadRoute.length >= 2 &&
+        roadRoute.every((point) => isValidCoordinates(point.latitude, point.longitude)) &&
+        distanceMeters(roadRoute[0], robot) <= 1_000 &&
+        distanceMeters(roadRoute[roadRoute.length - 1], fireTarget) <= 150;
+      const animationRoute = roadRouteMatchesTargets
+        ? [
+            { lat: robot.latitude, lng: robot.longitude },
+            ...roadRoute.map((point) => ({ lat: point.latitude, lng: point.longitude })),
+          ]
+        : [
+            { lat: robot.latitude, lng: robot.longitude },
+            { lat: fireTarget.latitude, lng: fireTarget.longitude },
+          ];
+      framingPoints = animationRoute.map(({ lat, lng }) => ({
+        latitude: lat,
+        longitude: lng,
+      }));
+      animation.startAutopilot(animationRoute);
+    } else {
+      animation.startManual();
+      animation.setTruck(
+        { lat: robot.latitude, lng: robot.longitude },
+        robotHeadingRef.current ?? undefined,
+      );
+      animation.spray(pumpActiveRef.current && uiModeSelectedRef.current);
+    }
+
+    const framing = routeFraming(framingPoints);
+    map.mode = "HYBRID";
+    mapViewModeRef.current = "3d";
+    setMapViewMode("3d");
+    followingRef.current = false;
+    userNavigatedRef.current = true;
+    setFollowing(false);
+    const range = Math.min(6_000, framing.range * 1.2);
+    animationZoomBaseRef.current = range;
+    flyCamera(
+      { center: toGoogleCoordinates(framing.center), range, tilt: INITIAL_CAMERA_TILT },
+      2_400,
+    );
+    setSearchMessage(
+      mode === "autopilot"
+        ? "Showing fire response animation in autopilot mode."
+        : "Showing fire response animation in manual mode.",
+    );
+    return true;
+  }, []);
+
+  const stopFireAnimation = useCallback(() => {
+    const map = mapRef.current;
+    if (map) map.stopCameraAnimation();
+    flightUntilRef.current = 0;
+    fireAnimationRef.current?.clear();
+    animationModeRef.current = null;
+    animationFireRef.current = null;
+    animationRobotRef.current = null;
+    animationPositionRef.current = null;
+    const fireMarker = fireMarkerRef.current;
+    if (fireMarker) {
+      fireMarker.style.opacity = "";
+      fireMarker.style.display = "none";
+      const firePin = fireMarker.querySelector<HTMLElement>(".fire-location-pin");
+      if (firePin) firePin.style.display = firePhaseRef.current.phase === "out" ? "none" : "";
+    }
+    const robotMarker = robotMarkerRef.current;
+    if (robotMarker) {
+      robotMarker.style.opacity = "";
+      robotMarker.style.display = "none";
+    }
+  }, []);
+
+  const toggleViews = () => {
+    if (viewsActiveRef.current) {
+      viewsActiveRef.current = false;
+      setViewsActive(false);
+      stopFireAnimation();
+      setSearchMessage("Fire response overlay hidden.");
+      return;
+    }
+
+    const mode =
+      animationRequest?.mode ??
+      (telemetry?.mode?.toLowerCase().includes("auto") ? "autopilot" : "manual");
+    if (!startFireAnimation(mode)) {
+      setSearchMessage("A current robot GPS fix and fire location are required to show the overlay.");
+      return;
+    }
+    viewsActiveRef.current = true;
+    setViewsActive(true);
+    robotButtonPinRef.current?.marker.style.setProperty("display", "none");
+    followButtonPinRef.current?.marker.style.setProperty("display", "none");
   };
 
   const robotCoordinates =
@@ -436,6 +672,7 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
 
       await loadGoogleMaps3D(apiKey);
       if (disposed || !containerRef.current) return;
+      const mapHost = containerRef.current;
 
       const map = document.createElement("gmp-map-3d") as GoogleMap3DElement;
       map.center = { lat: INITIAL_LOCATION.latitude, lng: INITIAL_LOCATION.longitude, altitude: 0 };
@@ -495,21 +732,33 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
         robotLabelFromId(telemetry?.robotId),
         () => setSearchMessage("Robot position selected."),
       );
+      robotOverlay.marker.style.display = "none";
       robotMarkerContentRef.current = robotOverlay.content;
       robotMarkerRef.current = robotOverlay.marker;
 
-      const sprayCanvas = robotOverlay.content.querySelector<HTMLCanvasElement>(
-        ".robot-spray-canvas",
-      );
-      if (sprayCanvas) sprayRef.current = createWaterSpray(sprayCanvas);
-
-      const pointerDown = () => { pointerDownRef.current = true; };
-      const pointerUp = () => { pointerDownRef.current = false; };
+      const pauseMapMotion = () => {
+        userInteractionUntilRef.current =
+          performance.now() + USER_INTERACTION_PAUSE_MS;
+        if (flightUntilRef.current > performance.now()) {
+          map.stopCameraAnimation();
+          flightUntilRef.current = 0;
+        }
+      };
+      const pointerDown = () => {
+        pointerDownRef.current = true;
+        pauseMapMotion();
+      };
+      const pointerUp = () => {
+        pointerDownRef.current = false;
+        pauseMapMotion();
+      };
       const userZoomWheel = () => {
+        pauseMapMotion();
         if (!followingRef.current) return;
         userZoomOverrideRef.current = true;
       };
       const userZoomTouch = (event: TouchEvent) => {
+        pauseMapMotion();
         if (followingRef.current && event.touches.length >= 2) {
           userZoomOverrideRef.current = true;
         }
@@ -528,15 +777,167 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
       };
 
       const fireOverlay = createFireMarker(map);
+      fireOverlay.marker.style.display = "none";
       fireMarkerRef.current = fireOverlay.marker;
-      const fireCanvas = fireOverlay.content.querySelector<HTMLCanvasElement>(
-        ".fire-particle-canvas",
-      );
-      if (!fireCanvas) throw new Error("The fire animation canvas is missing.");
-      fireParticlesRef.current = animateFireParticles(fireCanvas);
 
       const selectedOverlay = createSelectedLocationMarker(map);
       selectedMarkerRef.current = selectedOverlay.marker;
+
+      robotButtonPinRef.current = createButtonPinAnimation(map, "robot");
+      followButtonPinRef.current = createButtonPinAnimation(map, "follow");
+      const projectionCache: {
+        updatedAt: number;
+        firePoint: { x: number; y: number } | null;
+        robotPoint: { x: number; y: number } | null;
+      } = { updatedAt: 0, firePoint: null, robotPoint: null };
+      truckProjectionMarkerRef.current = createProjectionMarker(map);
+      headingProjectionMarkerRef.current = createProjectionMarker(map);
+      const routePolyline = document.createElement(
+        "gmp-polyline-3d",
+      ) as GooglePolyline3DElement;
+      routePolyline.altitudeMode = "CLAMP_TO_GROUND";
+      routePolyline.strokeColor = "#ffd43b";
+      routePolyline.strokeWidth = 16;
+      routePolyline.outerColor = "#17160d";
+      routePolyline.outerWidth = 1;
+      routePolyline.geodesic = true;
+      routePolyline.drawsOccludedSegments = true;
+      routePolyline.style.display = "none";
+      map.append(routePolyline);
+      routePolylineRef.current = routePolyline;
+      const projectPoint = (point: { lat: number; lng: number }) => {
+        const fireTarget = animationFireRef.current;
+        const robotTarget = animationRobotRef.current;
+        const animationPosition = animationPositionRef.current;
+        const now = performance.now();
+        if (now - projectionCache.updatedAt >= 16 || !projectionCache.firePoint) {
+          projectionCache.firePoint = markerScreenPoint(fireMarkerRef.current, mapHost);
+          projectionCache.robotPoint = markerScreenPoint(robotMarkerRef.current, mapHost);
+          projectionCache.updatedAt = now;
+        }
+
+        const firePoint = projectionCache.firePoint;
+        const robotPoint = projectionCache.robotPoint;
+        if (
+          animationPosition &&
+          Math.abs(point.lat - animationPosition.lat) < 1e-7 &&
+          Math.abs(point.lng - animationPosition.lng) < 1e-7
+        ) {
+          const truckPoint = markerScreenPoint(truckProjectionMarkerRef.current, mapHost);
+          if (truckPoint) return truckPoint;
+        }
+        if (!fireTarget || !firePoint) {
+          const bounds = mapHost.getBoundingClientRect();
+          return { x: bounds.width / 2, y: bounds.height / 2 };
+        }
+        if (
+          Math.abs(point.lat - fireTarget.latitude) < 1e-7 &&
+          Math.abs(point.lng - fireTarget.longitude) < 1e-7
+        ) return firePoint;
+        if (
+          robotTarget &&
+          robotPoint &&
+          Math.abs(point.lat - robotTarget.latitude) < 1e-7 &&
+          Math.abs(point.lng - robotTarget.longitude) < 1e-7
+        ) return robotPoint;
+        if (!robotTarget || !robotPoint) return firePoint;
+
+        return projectRelativeToAnchors(
+          { latitude: point.lat, longitude: point.lng },
+          robotTarget,
+          fireTarget,
+          robotPoint,
+          firePoint,
+          map.heading,
+          map.tilt,
+        );
+      };
+      fireAnimationRef.current = createFireOverlay(map, {
+        host: mapHost,
+        project: projectPoint,
+        externalFrameLoop: true,
+        getZoom: () => overlayZoomScale(animationZoomBaseRef.current, map.range),
+        onState: (state: { phase: string }) => {
+          const firePin =
+            fireMarkerRef.current?.querySelector<HTMLElement>(".fire-location-pin");
+          if (firePin) firePin.style.display = state.phase === "safe" ? "none" : "";
+        },
+        onPosition: (point: { lat: number; lng: number }, bearing: number) => {
+          const radians = Math.PI / 180;
+          const lookAhead = 4;
+          const ahead = {
+            lat: point.lat + (Math.cos(bearing * radians) * lookAhead) / 111_320,
+            lng:
+              point.lng +
+              (Math.sin(bearing * radians) * lookAhead) /
+                (111_320 * Math.max(Math.cos(point.lat * radians), 0.01)),
+          };
+          animationPositionRef.current = { ...point, heading: bearing };
+          if (truckProjectionMarkerRef.current) {
+            truckProjectionMarkerRef.current.position = toGoogleCoordinates({
+              latitude: point.lat,
+              longitude: point.lng,
+            });
+          }
+          if (headingProjectionMarkerRef.current) {
+            headingProjectionMarkerRef.current.position = toGoogleCoordinates({
+              latitude: ahead.lat,
+              longitude: ahead.lng,
+            });
+          }
+        },
+        onRoute: (points: { lat: number; lng: number }[]) => {
+          const polyline = routePolylineRef.current;
+          if (!polyline) return;
+          if (points.length < 2) {
+            polyline.style.display = "none";
+            routePolylineLastWriteAtRef.current = 0;
+            return;
+          }
+          const now = performance.now();
+          if (now - routePolylineLastWriteAtRef.current < 50) return;
+          polyline.path = points.map((point) =>
+            toGoogleCoordinates({
+              latitude: point.lat,
+              longitude: point.lng,
+            }),
+          );
+          polyline.style.display = "";
+          routePolylineLastWriteAtRef.current = now;
+        },
+        screenHeading: (point: { lat: number; lng: number }, bearing: number) => {
+          const animationPosition = animationPositionRef.current;
+          if (
+            animationPosition &&
+            Math.abs(point.lat - animationPosition.lat) < 1e-7 &&
+            Math.abs(point.lng - animationPosition.lng) < 1e-7
+          ) {
+            const truckPoint = markerScreenPoint(truckProjectionMarkerRef.current, mapHost);
+            const aheadPoint = markerScreenPoint(headingProjectionMarkerRef.current, mapHost);
+            if (truckPoint && aheadPoint) {
+              const dx = aheadPoint.x - truckPoint.x;
+              const dy = (aheadPoint.y - truckPoint.y) / Math.cos(0.96);
+              if (Math.hypot(dx, dy) >= 0.01) {
+                return (Math.atan2(dx, -dy) * 180) / Math.PI;
+              }
+            }
+          }
+          const radians = Math.PI / 180;
+          const distance = 4;
+          const latitude = point.lat + (Math.cos(bearing * radians) * distance) / 111_320;
+          const longitude =
+            point.lng +
+            (Math.sin(bearing * radians) * distance) /
+              (111_320 * Math.max(Math.cos(point.lat * radians), 0.01));
+          const start = projectPoint(point);
+          const next = projectPoint({ lat: latitude, lng: longitude });
+          const dx = next.x - start.x;
+          const dy = (next.y - start.y) / Math.cos(0.96);
+          return Math.hypot(dx, dy) < 0.01
+            ? bearing
+            : (Math.atan2(dx, -dy) * 180) / Math.PI;
+        },
+      });
 
       const robotLatitude = telemetry?.gps.latitude;
       const robotLongitude = telemetry?.gps.longitude;
@@ -565,31 +966,39 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     return () => {
       disposed = true;
       detachPointer();
-      sprayRef.current?.destroy();
-      sprayRef.current = null;
       pointerDownRef.current = false;
       flightUntilRef.current = 0;
       hasFixRef.current = false;
-      distanceLabelRef.current = null;
       fireDisplayRef.current = null;
       lastFireRef.current = null;
       const map = mapRef.current;
       map?.stopCameraAnimation();
+      fireAnimationRef.current?.destroy();
+      fireAnimationRef.current = null;
+      animationModeRef.current = null;
+      for (const { marker } of fireSignalMarkersRef.current.values()) {
+        marker.remove();
+      }
+      fireSignalMarkersRef.current.clear();
+      routePolylineRef.current?.remove();
+      routePolylineRef.current = null;
       map?.remove();
       mapRef.current = null;
-      routeFlowMarkerRef.current = null;
-      routeFlowStartedAtRef.current = null;
       if (fireExtinguishTimeoutRef.current !== null) {
         window.clearTimeout(fireExtinguishTimeoutRef.current);
         fireExtinguishTimeoutRef.current = null;
       }
       firePhaseRef.current = INITIAL_FIRE_PHASE;
-      fireParticlesRef.current?.destroy();
-      fireParticlesRef.current = null;
       robotMarkerRef.current = null;
       fireMarkerRef.current = null;
+      truckProjectionMarkerRef.current = null;
+      headingProjectionMarkerRef.current = null;
+      animationFireRef.current = null;
+      animationRobotRef.current = null;
+      animationPositionRef.current = null;
       selectedMarkerRef.current = null;
-      routeRef.current = null;
+      robotButtonPinRef.current = null;
+      followButtonPinRef.current = null;
       trackerRef.current.reset();
       robotMarkerContentRef.current = null;
       lastMapClickRef.current = null;
@@ -615,10 +1024,6 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     followTargetRef.current = null;
   }, [telemetry?.robotId]);
 
-  useEffect(() => {
-    routePropRef.current = route ?? null;
-  }, [route]);
-
   // Telemetry -> the smooth tracker. The master loop below does the drawing.
   useEffect(() => {
     const tracker = trackerRef.current;
@@ -635,12 +1040,18 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
       robotMarker.style.display = "none";
       robotMarker.position = undefined;
       followTargetRef.current = null;
+      robotButtonPinRef.current?.marker.style.setProperty("display", "none");
+      followButtonPinRef.current?.marker.style.setProperty("display", "none");
       return;
     }
 
     hasFixRef.current = true;
-    robotMarker.style.display = "";
+    followTargetRef.current = { latitude, longitude };
     tracker.setTarget({ latitude, longitude }, performance.now(), telemetry?.heading);
+    const robotButtonPin = robotButtonPinRef.current;
+    if (robotButtonPin && robotButtonPin.marker.style.display !== "none") {
+      robotButtonPin.marker.position = toGoogleCoordinates({ latitude, longitude });
+    }
   }, [mapReady, latitude, longitude, telemetry?.heading, telemetry?.robotId]);
 
   // First GPS fix: glide in from the overview to the robot.
@@ -660,7 +1071,7 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     );
   }, [mapReady, latitude, longitude]);
 
-  // Follow button: fly to a view that frames the robot and the fire, then the master loop eases along.
+  // Follow button: smoothly frame the robot and fire, then snap to each new GPS fix.
   useEffect(() => {
     followingRef.current = following;
     if (following) userZoomOverrideRef.current = false;
@@ -674,37 +1085,21 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
         range: framing.range,
         tilt: FOLLOW_CAMERA_TILT,
       },
-      1800,
+      1_200,
     );
   }, [following, mapReady]);
 
-  // Master animation loop: ONE requestAnimationFrame drives everything that moves, so the
-  // robot, camera orbit, route, distance label and water jet all stay perfectly in step.
+  // Master animation loop: ONE requestAnimationFrame drives the robot, camera orbit and water jet.
   useEffect(() => {
     const map = mapRef.current;
-    const container = containerRef.current;
-    if (!mapReady || !map || !container) return;
+    if (!mapReady || !map) return;
 
     let frame = 0;
     let cancelled = false;
     let previous = performance.now();
     let lastRobotKey = "";
-    let lastRouteWrite = 0;
-    let lastLabelKey = "";
-    let flowStartedAt = 0;
-    let camera: { lat: number; lng: number; range: number; tilt: number } | null = null;
+    let lastFollowFrameKey = "";
     const vehicle = robotMarkerContentRef.current?.querySelector<HTMLElement>(".robot-marker-icon");
-
-    const removeRouteVisuals = () => {
-      routeRef.current?.remove();
-      routeRef.current = null;
-      distanceLabelRef.current?.marker.remove();
-      distanceLabelRef.current = null;
-      routeFlowMarkerRef.current?.remove();
-      routeFlowMarkerRef.current = null;
-      lastLabelKey = "";
-      flowStartedAt = 0;
-    };
 
     const tick = (frameTime: number) => {
       if (cancelled) return;
@@ -716,6 +1111,8 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
       const dt = Math.min(Math.max((frameTime - previous) / 1000, 0), 0.1);
       previous = frameTime;
       const flying = frameTime < flightUntilRef.current;
+      const interacting =
+        pointerDownRef.current || frameTime < userInteractionUntilRef.current;
 
       // 1) Robot position + heading (screen-relative, so it stays correct while the map turns).
       let robot: Coordinates | null = null;
@@ -724,19 +1121,37 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
         const sample = trackerRef.current.sample(frameTime);
         robot = { latitude: sample.latitude, longitude: sample.longitude };
         robotHeading = sample.heading;
-        followTargetRef.current = robot;
         const key = `${sample.latitude.toFixed(8)},${sample.longitude.toFixed(8)}`;
-        if (key !== lastRobotKey && robotMarkerRef.current) {
+        if (
+          key !== lastRobotKey &&
+          robotMarkerRef.current &&
+          animationModeRef.current === null
+        ) {
           robotMarkerRef.current.position = toGoogleCoordinates(robot);
           lastRobotKey = key;
         }
-        robotMarkerContentRef.current?.classList.toggle("is-moving", sample.animating);
+        if (animationModeRef.current === "manual") {
+          animationRobotRef.current = robot;
+          fireAnimationRef.current?.setTruck(
+            { lat: robot.latitude, lng: robot.longitude },
+            robotHeading,
+          );
+        }
+        if (animationModeRef.current !== null) {
+          fireAnimationRef.current?.spray(
+            pumpActiveRef.current && uiModeSelectedRef.current,
+          );
+        }
       }
 
-      // 2) Endless slow drone orbit. Only paused while a finger/mouse is dragging the map
-      //    or a camera flight is in progress (the flight carries the rotation itself).
+      // 2) Keep orbit motion from competing with active map gestures or camera flights.
       let heading = map.heading;
-      if (!flying && !pointerDownRef.current) {
+      if (
+        !flying &&
+        !interacting &&
+        viewsActiveRef.current &&
+        !followingRef.current
+      ) {
         heading = (heading + ROTATION_DEGREES_PER_SECOND * dt) % 360;
         map.heading = heading;
       }
@@ -751,167 +1166,68 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
             : `perspective(800px) rotateX(${groundTilt}deg) rotate(${angle}deg) scale(${vehicleScale})`;
       }
 
-      // 3) Follow camera: ease toward a frame holding both the robot and the fire.
-      if (followingRef.current && robot && !flying && !pointerDownRef.current) {
-        const framing = followFraming(robot, fireDisplayRef.current);
-        if (!camera) {
-          camera = {
-            lat: map.center.lat,
-            lng: map.center.lng,
-            range: map.range,
-            tilt: map.tilt,
-          };
+      // 3) Follow camera: snap to the latest robot/fire frame without a camera animation.
+      const followTarget = followTargetRef.current;
+      if (followingRef.current && followTarget && !flying && !interacting) {
+        const fire = fireDisplayRef.current;
+        const framing = followFraming(followTarget, fire);
+        const key = `${followTarget.latitude},${followTarget.longitude}|${fire?.latitude ?? ""},${fire?.longitude ?? ""}`;
+        if (key !== lastFollowFrameKey) {
+          map.center = toGoogleCoordinates(framing.center);
+          if (!userZoomOverrideRef.current) map.range = framing.range;
+          map.tilt = FOLLOW_CAMERA_TILT;
+          lastFollowFrameKey = key;
         }
-        const k = 1 - Math.exp(-CAMERA_EASE_PER_SECOND * dt);
-        camera.lat += (framing.center.latitude - camera.lat) * k;
-        camera.lng += (framing.center.longitude - camera.lng) * k;
-        if (userZoomOverrideRef.current) {
-          camera.range = map.range;
-        } else {
-          camera.range += (framing.range - camera.range) * k;
-        }
-        camera.tilt += (FOLLOW_CAMERA_TILT - camera.tilt) * k;
-        map.center = { lat: camera.lat, lng: camera.lng, altitude: 0 };
-        map.range = camera.range;
-        map.tilt = camera.tilt;
       } else {
-        camera = null;
+        lastFollowFrameKey = "";
       }
 
-      // 4) Route line, distance label and flow dot (Follow mode, fire still burning).
-      const fire = fireDisplayRef.current;
-      const phase = firePhaseRef.current.phase;
-      const routePoints = routePropRef.current;
-      const hasRoadRoute = !!routePoints && routePoints.length > 1;
-      const showRoute =
-        !!robot &&
-        followingRef.current &&
-        phase !== "out" &&
-        (hasRoadRoute || !!fire);
-      if (showRoute && robot) {
-        const points = [
-          robot,
-          ...(routePoints && routePoints.length > 1
-            ? routePoints.slice(1)
-            : fire
-              ? [fire]
-              : []),
-        ];
-        const spraying = phase === "spraying";
-        if (!routeRef.current) {
-          const line = document.createElement("gmp-polyline-3d") as GooglePolyline3DElement;
-          line.altitudeMode = "CLAMP_TO_GROUND";
-          line.strokeWidth = 9;
-          line.outerColor = "#0b1418";
-          line.outerWidth = 0.4;
-          line.geodesic = true;
-          line.drawsOccludedSegments = true;
-          line.path = points.map(toGoogleCoordinates);
-          line.strokeColor = spraying ? "#69d7a3" : "#ff5a4f";
-          map.append(line);
-          routeRef.current = line;
-          lastRouteWrite = frameTime;
-        } else if (frameTime - lastRouteWrite >= ROUTE_WRITE_INTERVAL_MS) {
-          routeRef.current.path = points.map(toGoogleCoordinates);
-          routeRef.current.strokeColor = spraying ? "#69d7a3" : "#ff5a4f";
-          lastRouteWrite = frameTime;
-        }
-
-        let total = 0;
-        const segments = points.slice(1).map((point, index) => {
-          const length = distanceMeters(points[index], point);
-          total += length;
-          return { start: points[index], end: point, length };
-        });
-
-        if (fire) {
-          const label = (distanceLabelRef.current ??= createDistanceLabelMarker(map));
-          let midpointDistance = total / 2;
-          let mid = robot;
-          for (const segment of segments) {
-            if (midpointDistance <= segment.length) {
-              const fraction = segment.length > 0 ? midpointDistance / segment.length : 0;
-              mid = {
-                latitude:
-                  segment.start.latitude +
-                  (segment.end.latitude - segment.start.latitude) * fraction,
-                longitude:
-                  segment.start.longitude +
-                  (segment.end.longitude - segment.start.longitude) * fraction,
-              };
-              break;
-            }
-            midpointDistance -= segment.length;
-          }
-          const labelKey = `${Math.round(total)}|${mid.latitude.toFixed(7)},${mid.longitude.toFixed(7)}`;
-          if (labelKey !== lastLabelKey) {
-            lastLabelKey = labelKey;
-            label.marker.position = toGoogleCoordinates(mid);
-            const value = label.content.querySelector(".route-distance-value");
-            if (value) value.textContent = `${Math.round(total)} m`;
-          }
-        } else if (distanceLabelRef.current) {
-          distanceLabelRef.current.marker.remove();
-          distanceLabelRef.current = null;
-          lastLabelKey = "";
-        }
-
-        if (total > 0.1) {
-          const dot = (routeFlowMarkerRef.current ??= createRouteFlowMarker(map));
-          dot.querySelector(".route-flow-marker")?.classList.toggle("is-spraying", spraying);
-          flowStartedAt ||= frameTime;
-          const duration = Math.max(2_500, Math.min(12_000, (total / 8) * 1_000));
-          let remaining = (((frameTime - flowStartedAt) % duration) / duration) * total;
-          let active = segments[segments.length - 1];
-          for (const segment of segments) {
-            if (remaining <= segment.length) {
-              active = segment;
-              break;
-            }
-            remaining -= segment.length;
-          }
-          const fraction = active.length > 0 ? remaining / active.length : 0;
-          dot.position = toGoogleCoordinates({
-            latitude: active.start.latitude + (active.end.latitude - active.start.latitude) * fraction,
-            longitude: active.start.longitude + (active.end.longitude - active.start.longitude) * fraction,
-          });
-        }
-      } else if (routeRef.current || distanceLabelRef.current || routeFlowMarkerRef.current) {
-        removeRouteVisuals();
-      }
-
-      // 5) Water jet: points from the truck at the fire on screen, however the map is rotated.
-      if (phase === "spraying" && robot && fire) {
-        const offset = groundOffsetToScreen(
-          robot,
-          fire,
-          heading,
-          map.tilt,
-          pixelsPerMeter(container.clientHeight || 600, map.range),
-        );
-        const length = Math.hypot(offset.x, offset.y);
-        const scale =
-          length > 0
-            ? Math.min(SPRAY_MAX_PIXELS, Math.max(SPRAY_MIN_PIXELS, length)) / length
-            : 0;
-        sprayRef.current?.setTarget(
-          length > 0
-            ? { x: offset.x * scale, y: offset.y * scale }
-            : { x: 0, y: -SPRAY_MIN_PIXELS },
-        );
-      } else {
-        sprayRef.current?.setTarget(null);
-      }
+      fireAnimationRef.current?.tick(frameTime);
     };
     frame = window.requestAnimationFrame(tick);
 
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(frame);
-      sprayRef.current?.setTarget(null);
-      removeRouteVisuals();
     };
   }, [mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map) return;
+
+    const activeRobotIds = new Set<string>();
+    for (const signal of fireSignals) {
+      if (!isValidCoordinates(signal.latitude, signal.longitude)) continue;
+      if (
+        fire?.latitude === signal.latitude &&
+        fire?.longitude === signal.longitude
+      ) {
+        continue;
+      }
+
+      activeRobotIds.add(signal.robotId);
+      let overlay = fireSignalMarkersRef.current.get(signal.robotId);
+      if (!overlay) {
+        overlay = createFireMarker(map);
+        const label = overlay.content.querySelector(".fire-marker-label");
+        if (label) label.textContent = `FIRE · ${signal.robotId}`;
+        overlay.content.setAttribute(
+          "aria-label",
+          `Fire signal reported by ${signal.robotId}`,
+        );
+        overlay.marker.title = `Fire signal · ${signal.robotId}`;
+        fireSignalMarkersRef.current.set(signal.robotId, overlay);
+      }
+      overlay.marker.position = toGoogleCoordinates(signal);
+    }
+
+    for (const [robotId, overlay] of fireSignalMarkersRef.current) {
+      if (activeRobotIds.has(robotId)) continue;
+      overlay.marker.remove();
+      fireSignalMarkersRef.current.delete(robotId);
+    }
+  }, [mapReady, fireSignals, fire?.latitude, fire?.longitude]);
 
   useEffect(() => {
     const marker = fireMarkerRef.current;
@@ -928,7 +1244,6 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
       now: number,
       sprayingStartedAt: number | null,
     ) => {
-      fireParticlesRef.current?.setPhase(phase);
       const fireContent = marker.querySelector<HTMLElement>(".fire-map-marker");
       fireContent?.classList.toggle("is-spraying", phase === "spraying");
       fireContent?.classList.toggle("is-out", phase === "out");
@@ -941,8 +1256,8 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
         phase === "out"
           ? "FIRE OUT · SIGNAL STOPPED"
           : phase === "spraying"
-            ? `SPRAYING · ${distance === null ? "--" : `${Math.round(distance)} m`} · ${progress}%`
-            : `FIRE SIGNAL${distance === null ? "" : ` · ${Math.round(distance)} m`}`;
+            ? `SPRAYING · ${distance === null ? "--" : formatDistance(distance)} · ${progress}%`
+            : `FIRE SIGNAL${distance === null ? "" : ` · ${formatDistance(distance)}`}`;
       marker.title = content.textContent;
     };
 
@@ -1032,15 +1347,35 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
   ]);
 
   useEffect(() => {
+    const marker = followButtonPinRef.current?.marker;
+    if (!mapReady || !marker || marker.style.display === "none") return;
+    const target = followTargetRef.current;
+    if (target) marker.position = toGoogleCoordinates(target);
+  }, [mapReady, fire?.latitude, fire?.longitude, latitude, longitude]);
+
+  useEffect(() => {
+    if (!mapReady || !animationRequest || !viewsActiveRef.current) return;
+    if (!startFireAnimation(animationRequest.mode)) {
+      viewsActiveRef.current = false;
+      setViewsActive(false);
+      stopFireAnimation();
+      setSearchMessage("The map animation is not ready yet. Try again.");
+    }
+  }, [mapReady, animationRequest, startFireAnimation, stopFireAnimation]);
+
+  useEffect(() => {
     const marker = selectedMarkerRef.current;
-    const content = marker?.querySelector(".google-map-marker-label");
-    if (!marker || !content) return;
+    const markerContent = marker?.querySelector<HTMLDivElement>(".selected-map-marker");
+    const label = markerContent?.querySelector(".google-map-marker-label");
+    if (!marker || !markerContent || !label) return;
     if (!selectedLocation) {
       marker.position = undefined;
+      markerContent.classList.remove("is-animating");
       return;
     }
     marker.position = toGoogleCoordinates(selectedLocation);
-    content.textContent = selectedLocation.label;
+    label.textContent = selectedLocation.label;
+    replayMarkerAnimation(markerContent);
   }, [mapReady, selectedLocation]);
 
   const flyTo = (coordinates: Coordinates, range: number, label?: string) => {
@@ -1126,13 +1461,32 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
   };
 
   const goToRobot = () => {
-    if (!followTargetRef.current) {
+    const robot = followTargetRef.current;
+    const map = mapRef.current;
+    if (!robot || !map) {
       setSearchMessage("Waiting for a valid robot GPS fix.");
       return;
     }
-    if (flyTo(followTargetRef.current, 380)) {
-      setSearchMessage("Showing the robot’s live position.");
+    userNavigatedRef.current = true;
+    followingRef.current = false;
+    setFollowing(false);
+    setSelectedLocation(null);
+    map.mode = "HYBRID";
+    setMapViewMode("3d");
+    const robotPin = robotButtonPinRef.current;
+    const followPin = followButtonPinRef.current;
+    if (robotPin && followPin) {
+      followPin.marker.style.display = "none";
+      robotPin.marker.position = toGoogleCoordinates(robot);
+      robotPin.marker.style.display = "";
+      replayMarkerAnimation(robotPin.content);
     }
+    setCameraImmediately({
+      center: toGoogleCoordinates(robot),
+      range: 380,
+      tilt: INITIAL_CAMERA_TILT,
+    });
+    setSearchMessage("Showing the robot’s live position.");
   };
 
   const toggleFollow = () => {
@@ -1142,7 +1496,21 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     }
 
     userNavigatedRef.current = true;
-    setFollowing((current) => !current);
+    const startFollowing = !following;
+    const robotPin = robotButtonPinRef.current;
+    const followPin = followButtonPinRef.current;
+    if (startFollowing && followPin) {
+      if (robotPin) robotPin.marker.style.display = "none";
+      const target = followTargetRef.current;
+      if (target) {
+        followPin.marker.position = toGoogleCoordinates(target);
+        followPin.marker.style.display = "";
+        replayMarkerAnimation(followPin.content);
+      }
+    } else if (followPin) {
+      followPin.marker.style.display = "none";
+    }
+    setFollowing(startFollowing);
     setSearchMessage(
       following
         ? "Follow paused."
@@ -1152,29 +1520,33 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
     );
   };
 
-  const goTo3D = () => {
+  const toggleMapView = () => {
     const map = mapRef.current;
     if (!map) return;
     userNavigatedRef.current = true;
-    setSearchMessage("3D drone view.");
-    flyCamera(
-      {
-        center: map.center,
-        range: Math.min(map.range, 2500),
-        tilt: following ? FOLLOW_CAMERA_TILT : INITIAL_CAMERA_TILT,
-      },
-      1200,
-    );
-  };
 
-  const goToWorld = () => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    userNavigatedRef.current = true;
-    setFollowing(false);
-    setSearchMessage("Live 3D globe — rotating.");
-    flyCamera({ center: { lat: 20, lng: 0, altitude: 0 }, range: 20_000_000, tilt: 0 }, 2400);
+    if (mapViewMode === "3d") {
+      map.mode = "ROADMAP";
+      followingRef.current = false;
+      setFollowing(false);
+      setMapViewMode("2d");
+      mapViewModeRef.current = "2d";
+      setSearchMessage("2D map view.");
+      flyCamera({ center: map.center, range: 2200, tilt: 0 }, 1600);
+    } else {
+      map.mode = "HYBRID";
+      setMapViewMode("3d");
+      mapViewModeRef.current = "3d";
+      setSearchMessage("3D drone view.");
+      flyCamera(
+        {
+          center: map.center,
+          range: 1400,
+          tilt: followingRef.current ? FOLLOW_CAMERA_TILT : INITIAL_CAMERA_TILT,
+        },
+        1600,
+      );
+    }
   };
 
   return (
@@ -1279,15 +1651,16 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
           <button
             type="button"
             className="map-navigation-button is-selected"
-            onClick={goTo3D}
-            aria-label="3D drone view"
-            title="3D drone view"
+            onClick={toggleMapView}
+            aria-label={mapViewMode === "3d" ? "Switch to 2D map" : "Switch to 3D map"}
+            title={mapViewMode === "3d" ? "Switch to 2D map" : "Switch to 3D map"}
+            aria-pressed={mapViewMode === "3d"}
             disabled={!mapReady}
           >
             <Box size={15} />
-            <span>3D</span>
+            <span>{mapViewMode === "3d" ? "3D" : "2D"}</span>
           </button>
-          <button type="button" className="map-navigation-button" onClick={goToRobot} disabled={!mapReady}>
+          <button type="button" className="map-navigation-button no-motion" onClick={goToRobot} disabled={!mapReady}>
             <LocateFixed size={15} />
             <span>Robot</span>
           </button>
@@ -1301,9 +1674,15 @@ function GoogleMap({ telemetry, theme, robotAddress, controlsVisible, fire, rout
             <span className="follow-indicator" />
             <span>{following ? "Following" : "Follow"}</span>
           </button>
-          <button type="button" className="map-navigation-button" onClick={goToWorld} disabled={!mapReady}>
+          <button
+            type="button"
+            className={`map-navigation-button ${viewsActive ? "is-selected" : ""}`}
+            onClick={toggleViews}
+            aria-pressed={viewsActive}
+            disabled={!mapReady}
+          >
             <Globe size={15} />
-            <span>Live Globe</span>
+            <span>Views</span>
           </button>
         </div>
         <p

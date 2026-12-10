@@ -20,7 +20,11 @@ from simulation.physics_env import ROOM_HEIGHT, ROOM_WIDTH
 
 logger = logging.getLogger(__name__)
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+CONTROL_PROJECT_ROOT = Path(
+    os.getenv("CONTROL_PROJECT_ROOT", REPOSITORY_ROOT / "MAIN ROBOT")
+)
 load_dotenv(REPOSITORY_ROOT / ".env")
+load_dotenv(CONTROL_PROJECT_ROOT / ".env", override=False)
 load_dotenv(REPOSITORY_ROOT / "ss" / ".env", override=False)
 
 CONTROL_SERVER_URL = os.getenv("CONTROL_SERVER_URL", "http://127.0.0.1:4100")

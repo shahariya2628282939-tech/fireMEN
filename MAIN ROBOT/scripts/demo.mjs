@@ -79,7 +79,7 @@ function findPython() {
 
 function prepareSimulator() {
   if (!existsSync(resolve(simDir, "server", "app.py"))) {
-    warn(`Simulator folder not found at ${simDir}. Keep "ss" and "fire-fighting-robot-demo" side by side.`);
+    warn(`Simulator folder not found at ${simDir}.`);
     return null;
   }
   const venvPython = isWindows
@@ -195,6 +195,7 @@ if (!healthy) {
       env: {
         ...process.env,
         CONTROL_SERVER_URL: `http://127.0.0.1:${apiPort}`,
+        CONTROL_PROJECT_ROOT: root,
         PYTHONUNBUFFERED: "1",
       },
     });

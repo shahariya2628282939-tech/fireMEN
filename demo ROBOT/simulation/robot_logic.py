@@ -6,6 +6,7 @@ from .hardware_pins import (
     FRONT_SEARCH_THRESHOLD,
     LEFT_FIRE_THRESHOLD,
     LEFT_SEARCH_THRESHOLD,
+    RELAY_ACTIVE_LOW,
     RIGHT_FIRE_THRESHOLD,
     RIGHT_SEARCH_THRESHOLD,
     SERVO_HOME,
@@ -276,5 +277,6 @@ class RobotLogic:
             "ir_F": readings["front"],
             "ir_L": readings["left"],
             "servo": round(robot.servo),
+            "relay": int(not robot.pump) if RELAY_ACTIVE_LOW else int(robot.pump),
             "pump": int(robot.pump),
         }
